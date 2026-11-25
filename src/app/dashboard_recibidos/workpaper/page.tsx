@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, useCallback, useMemo, Fragment } from 'react'
+import { type ReactNode, useEffect, useState, useCallback, useMemo, Fragment } from 'react'
 import { ProtectedRoute } from '@/components/protected-route'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -58,6 +58,8 @@ type InvoiceRow = {
   certificationPac: string
   paymentMethod: string
   paymentForm: string
+  paymentStatus: string
+  paymentDate: string | Date | null
   cfdiUsage: string
   placeOfExpedition: string
   exportKey: string
@@ -68,52 +70,78 @@ type InvoiceRow = {
   projection?: WorkpaperProjectionMap
 }
 
-function getXmlAttribute(xml: string, attr: string): string {
-  if (!xml) return ''
-  const comprobanteMatch = xml.match(/<[^:]+:Comprobante([^>]+)>/)
-  if (comprobanteMatch) {
-    const attrs = comprobanteMatch[1]
-    const regex = new RegExp(`${attr}="([^"]+)"`)
-    const match = attrs.match(regex)
-    if (match) return match[1]
+function getXmlTagAttributes(xml: string, tagName: string): string[] {
+  const attributes: string[] = []
+  const tagSuffix = `:${tagName}`
+  let searchFrom = 0
+
+  while (searchFrom < xml.length) {
+    const tagNameIndex = xml.indexOf(tagSuffix, searchFrom)
+    if (tagNameIndex === -1) break
+
+    const tagStart = xml.lastIndexOf('<', tagNameIndex)
+    const tagEnd = xml.indexOf('>', tagNameIndex)
+    if (tagStart === -1 || tagEnd === -1) break
+
+    attributes.push(xml.slice(tagNameIndex + tagSuffix.length, tagEnd))
+    searchFrom = tagEnd + 1
   }
+
+  return attributes
+}
+
+function getXmlAttributeValue(attributes: string, attr: string): string {
+  const attributeStart = `${attr}="`
+  let searchFrom = 0
+
+  while (searchFrom < attributes.length) {
+    const valueStart = attributes.indexOf(attributeStart, searchFrom)
+    if (valueStart === -1) return ''
+
+    const previousChar = attributes[valueStart - 1]
+    if (valueStart === 0 || /\s/.test(previousChar)) {
+      const contentStart = valueStart + attributeStart.length
+      const contentEnd = attributes.indexOf('"', contentStart)
+      return contentEnd === -1 ? '' : attributes.slice(contentStart, contentEnd)
+    }
+
+    searchFrom = valueStart + attributeStart.length
+  }
+
   return ''
+}
+
+function getXmlTagAttributeValues(xml: string, tagName: string, attr: string): string[] {
+  if (!xml) return []
+
+  return getXmlTagAttributes(xml, tagName)
+    .map(attributes => getXmlAttributeValue(attributes, attr))
+    .filter(Boolean)
+}
+
+function getXmlAttribute(xml: string, attr: string): string {
+  return getXmlTagAttributeValues(xml, 'Comprobante', attr)[0] || ''
 }
 
 function getReceptorAttribute(xml: string, attr: string): string {
-  if (!xml) return ''
-  const receptorMatch = xml.match(/<[^:]+:Receptor([^>]+)>/)
-  if (receptorMatch) {
-    const attrs = receptorMatch[1]
-    const regex = new RegExp(`${attr}="([^"]+)"`)
-    const match = attrs.match(regex)
-    if (match) return match[1]
-  }
-  return ''
+  return getXmlTagAttributeValues(xml, 'Receptor', attr)[0] || ''
 }
 
 function getGlobalImpuestosAttribute(xml: string, attr: string): string {
-  if (!xml) return ''
-  const regex = new RegExp(`<[^:]+:Impuestos[^>]*?\\b${attr}="([^"]+)"`)
-  const match = xml.match(regex)
-  if (match) return match[1]
-  return ''
+  return getXmlTagAttributeValues(xml, 'Impuestos', attr)[0] || ''
 }
 
 function getCfdiRelacionadosAttribute(xml: string, type: 'TipoRelacion' | 'UUID'): string {
-  if (!xml) return ''
   if (type === 'TipoRelacion') {
-    const matches = Array.from(xml.matchAll(/<(?:[^:]+:)?CfdiRelacionados[^>]*?\bTipoRelacion="([^"]+)"/g))
-    return matches.map(m => m[1]).join(', ')
-  } else {
-    const matches = Array.from(xml.matchAll(/<(?:[^:]+:)?CfdiRelacionado[^>]*?\bUUID="([^"]+)"/g))
-    return matches.map(m => m[1]).join(', ')
+    return getXmlTagAttributeValues(xml, 'CfdiRelacionados', type).join(', ')
   }
+
+  return getXmlTagAttributeValues(xml, 'CfdiRelacionado', type).join(', ')
 }
 
 function getProjectedValue(row: InvoiceRow, key: string) {
   const projectedValue = row.projection?.[key]
-  if (projectedValue !== null && typeof projectedValue !== 'undefined' && projectedValue !== '') {
+  if (projectedValue !== null && projectedValue !== undefined && projectedValue !== '') {
     return projectedValue
   }
 
@@ -132,7 +160,74 @@ function getProjectedValue(row: InvoiceRow, key: string) {
   return null
 }
 
-function ConceptosTable({ xml: initialXml, invoiceId, companyId }: { xml?: string, invoiceId?: string, companyId?: string }) {
+const EXPORT_DATE_KEYS = new Set(['issuanceDate', 'certificationDate', 'createdAt', 'updatedAt'])
+const EXPORT_TOTAL_KEYS = new Set([
+  'subtotal',
+  'discount',
+  'total',
+  'totalImpuestosTrasladados',
+  'totalImpuestosRetenidos'
+])
+
+function getProjectedExportValue(value: unknown): string | number | null {
+  if (value === null || value === undefined || value === '') return null
+  if (typeof value === 'boolean') return value ? 'SI' : 'NO'
+  return typeof value === 'number' || typeof value === 'string' ? value : null
+}
+
+function getRowExportValue(row: InvoiceRow, key: string): string | number {
+  const value = row[key as keyof InvoiceRow] as unknown
+  if (value === null || value === undefined) return ''
+  if (EXPORT_DATE_KEYS.has(key)) return formatCfdiDate(value as string | Date)
+  if (typeof value === 'number' || typeof value === 'string') return value
+  if (typeof value === 'bigint') return value.toString()
+  return value instanceof Date ? value.toISOString() : ''
+}
+
+function getExportValue(row: InvoiceRow, key: string): string | number {
+  if (key.startsWith('has')) return getProjectedValue(row, key) ? 'SI' : 'NO'
+
+  return getProjectedExportValue(getProjectedValue(row, key)) ?? getRowExportValue(row, key)
+}
+
+function getExportTotalCell(
+  key: string,
+  index: number,
+  rows: InvoiceRow[]
+) {
+  if (index === 0) return 'TOTAL'
+  if (!EXPORT_TOTAL_KEYS.has(key)) return ''
+
+  return rows.reduce((total, row) => {
+    const value = getExportValue(row, key)
+    return total + (typeof value === 'number' ? value : 0)
+  }, 0)
+}
+
+function InvoiceTableState(props: Readonly<{
+  loading: boolean
+  hasDateRange: boolean
+  hasRows: boolean
+  colSpan: number
+  children: ReactNode
+}>) {
+  if (props.loading) {
+    return <tr><td className="px-2 py-3 text-center" colSpan={props.colSpan}>Cargando...</td></tr>
+  }
+  if (!props.hasDateRange) {
+    return <tr><td className="px-2 py-3 text-center" colSpan={props.colSpan}>Selecciona Fecha Inicio y Fecha Fin y pulsa Aplicar para consultar.</td></tr>
+  }
+  if (!props.hasRows) {
+    return <tr><td className="px-2 py-3 text-center" colSpan={props.colSpan}>Sin resultados</td></tr>
+  }
+  return <>{props.children}</>
+}
+
+function ConceptosTable({ xml: initialXml, invoiceId, companyId }: Readonly<{
+  xml?: string
+  invoiceId?: string
+  companyId?: string
+}>) {
   const [xmlData, setXmlData] = useState<string>(initialXml || '')
   const [loading, setLoading] = useState(!initialXml && !!invoiceId && !!companyId)
 
@@ -246,8 +341,15 @@ function ConceptosTable({ xml: initialXml, invoiceId, companyId }: { xml?: strin
             </tr>
           </thead>
           <tbody>
-            {conceptos.map((c, i) => (
-              <Fragment key={i}>
+            {conceptos.map(c => (
+              <Fragment key={[
+                c.ClaveProdServ,
+                c.NoIdentificacion,
+                c.ClaveUnidad,
+                c.Cantidad,
+                c.ValorUnitario,
+                c.Importe
+              ].join('|')}>
                 <tr className="border-b hover:bg-muted/20">
                   <td className="p-2">{c.ClaveProdServ}</td>
                   <td className="p-2">{c.NoIdentificacion}</td>
@@ -268,8 +370,8 @@ function ConceptosTable({ xml: initialXml, invoiceId, companyId }: { xml?: strin
                           <div>
                             <span className="font-semibold text-[11px] text-primary block mb-1">Traslados:</span>
                             <div className="flex flex-col gap-1">
-                              {c.Traslados.map((t, j) => (
-                                <div key={j} className="text-[11px] text-muted-foreground flex gap-3">
+                              {c.Traslados.map(t => (
+                                <div key={[t.Impuesto, t.Base, t.TipoFactor, t.TasaOCuota, t.Importe].join('|')} className="text-[11px] text-muted-foreground flex gap-3">
                                   <span><span className="font-medium">Imp:</span> {t.Impuesto}</span>
                                   <span><span className="font-medium">Base:</span> {t.Base ? `$${Number(t.Base).toFixed(2)}` : ''}</span>
                                   <span><span className="font-medium">Tasa:</span> {t.TasaOCuota}</span>
@@ -283,8 +385,8 @@ function ConceptosTable({ xml: initialXml, invoiceId, companyId }: { xml?: strin
                           <div>
                             <span className="font-semibold text-[11px] text-primary block mb-1">Retenciones:</span>
                             <div className="flex flex-col gap-1">
-                              {c.Retenciones.map((r, j) => (
-                                <div key={j} className="text-[11px] text-muted-foreground flex gap-3">
+                              {c.Retenciones.map(r => (
+                                <div key={[r.Impuesto, r.Base, r.TipoFactor, r.TasaOCuota, r.Importe].join('|')} className="text-[11px] text-muted-foreground flex gap-3">
                                   <span><span className="font-medium">Imp:</span> {r.Impuesto}</span>
                                   <span><span className="font-medium">Base:</span> {r.Base ? `$${Number(r.Base).toFixed(2)}` : ''}</span>
                                   <span><span className="font-medium">Tasa:</span> {r.TasaOCuota}</span>
@@ -363,6 +465,7 @@ export default function WorkpaperRecibidosPage() {
     { key: 'comercioExteriorVersion', label: 'Versión Comercio Exterior', group: '<cce20:ComercioExterior>', render: (r: InvoiceRow) => String(getProjectedValue(r, 'comercioExteriorVersion') ?? '') },
     { key: 'status', label: 'Estatus', group: 'Sistema / Metadatos', render: (r: InvoiceRow) => r.status },
     { key: 'satStatus', label: 'SAT', group: 'Sistema / Metadatos', render: (r: InvoiceRow) => r.satStatus },
+    { key: 'paymentStatus', label: 'Estatus de Pago', group: 'Sistema / Metadatos', render: (r: InvoiceRow) => r.paymentStatus },
     { key: 'tipoRelacion', label: 'Tipo Relación', group: '<cfdi:CfdiRelacionados>', render: (r: InvoiceRow) => String(getProjectedValue(r, 'tipoRelacion') ?? '') },
     { key: 'cfdiRelacionado', label: 'CFDIRelacionado', group: '<cfdi:CfdiRelacionados>', render: (r: InvoiceRow) => String(getProjectedValue(r, 'cfdiRelacionado') ?? '') },
     { key: 'issuerRfc', label: 'RFC Emisor', group: '<cfdi:Emisor>', render: (r: InvoiceRow) => r.issuerRfc },
@@ -486,26 +589,6 @@ export default function WorkpaperRecibidosPage() {
   const hasAppliedDateRange = useMemo(() => {
     return Boolean(appliedInvDateFrom && appliedInvDateTo)
   }, [appliedInvDateFrom, appliedInvDateTo])
-
-  const exportValue = (r: InvoiceRow, key: string): string | number => {
-    if (key.startsWith('has')) return getProjectedValue(r, key) ? 'SI' : 'NO'
-
-    const projectedValue = getProjectedValue(r, key)
-    if (projectedValue !== null && typeof projectedValue !== 'undefined' && projectedValue !== '') {
-      if (typeof projectedValue === 'boolean') return projectedValue ? 'SI' : 'NO'
-      if (typeof projectedValue === 'number') return projectedValue
-      return String(projectedValue)
-    }
-    
-    const v = r[key as keyof InvoiceRow] as unknown
-    const dateKeys = ['issuanceDate', 'certificationDate', 'createdAt', 'updatedAt']
-    if (v === null || v === undefined) return ''
-    if (dateKeys.includes(key)) {
-      return formatCfdiDate(v as string | Date)
-    }
-    if (typeof v === 'number') return v
-    return String(v)
-  }
 
   const fetchInvoices = useCallback(async () => {
     if (!selectedCompanyId || !hasAppliedDateRange) {
@@ -714,20 +797,11 @@ export default function WorkpaperRecibidosPage() {
 
                   const allData = await fetchAllInvoicesForExport()
                   const rows = allData.map((r: InvoiceRow) =>
-                    selectedCols.map(c => exportValue(r, c.key))
+                     selectedCols.map(c => getExportValue(r, c.key))
                   )
-                  const numCols = ['subtotal', 'discount', 'total', 'totalImpuestosTrasladados', 'totalImpuestosRetenidos']
-                  const totalsRow = selectedCols.map((c, idx) => {
-                    if (idx === 0) return 'TOTAL'
-                    if (numCols.includes(c.key)) {
-                      const sum = allData.reduce((acc: number, curr: InvoiceRow) => {
-                        const val = exportValue(curr, c.key)
-                        return acc + (typeof val === 'number' ? val : 0)
-                      }, 0)
-                      return sum
-                    }
-                    return ''
-                  })
+                   const totalsRow = selectedCols.map((column, index) =>
+                     getExportTotalCell(column.key, index, allData)
+                   )
                   const escape = (val: string) => {
                     const needsQuotes = /[",\n]/.test(val)
                     const v = val.replace(/"/g, '""')
@@ -741,7 +815,7 @@ export default function WorkpaperRecibidosPage() {
                   a.download = `cfdis_proveedores_${selectedCompany?.rfc || 'empresa'}.csv`
                   document.body.appendChild(a)
                   a.click()
-                  document.body.removeChild(a)
+                   a.remove()
                   URL.revokeObjectURL(url)
                 }}
                 className="bg-primary text-primary-foreground hover:bg-primary/90 shadow-md hover:shadow-lg rounded-full px-6"
@@ -759,24 +833,24 @@ export default function WorkpaperRecibidosPage() {
 
                   const allData = await fetchAllInvoicesForExport()
                   const escapeXml = (s: string) =>
-                    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;')
+                    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
                   const toCell = (value: string, type: 'String' | 'Number' = 'String') =>
                     `<Cell><Data ss:Type="${type}">${escapeXml(value)}</Data></Cell>`
                   const headerRow = `<Row>${headers.map(h => toCell(h, 'String')).join('')}</Row>`
                   const dataRows = allData.map((r: InvoiceRow) => {
                     const cells = selectedCols.map(c => {
-                      const val = exportValue(r, c.key)
+                      const val = getExportValue(r, c.key)
                       const type = typeof val === 'number' ? 'Number' : 'String'
                       return toCell(String(val), type)
                     })
                     return `<Row>${cells.join('')}</Row>`
                   }).join('')
-                  const numCols = ['subtotal', 'discount', 'total', 'totalImpuestosTrasladados', 'totalImpuestosRetenidos']
+                  const numCols = new Set(['subtotal', 'discount', 'total', 'totalImpuestosTrasladados', 'totalImpuestosRetenidos'])
                   const totalsCells = selectedCols.map((c, idx) => {
                     if (idx === 0) return toCell('TOTAL', 'String')
-                    if (numCols.includes(c.key)) {
+                    if (numCols.has(c.key)) {
                       const sum = allData.reduce((acc: number, curr: InvoiceRow) => {
-                        const val = exportValue(curr, c.key)
+                        const val = getExportValue(curr, c.key)
                         return acc + (typeof val === 'number' ? val : 0)
                       }, 0)
                       return toCell(String(sum), 'Number')
@@ -807,7 +881,7 @@ export default function WorkpaperRecibidosPage() {
                   a.download = `cfdis_proveedores_${selectedCompany?.rfc || 'empresa'}.xls`
                   document.body.appendChild(a)
                   a.click()
-                  document.body.removeChild(a)
+                  a.remove()
                   URL.revokeObjectURL(url)
                 }}
                 className="bg-primary text-primary-foreground hover:bg-primary/90 shadow-md hover:shadow-lg rounded-full px-6"
@@ -848,7 +922,7 @@ export default function WorkpaperRecibidosPage() {
                     a.download = `cfdis_proveedores_${selectedCompany?.rfc || 'empresa'}.zip`
                     document.body.appendChild(a)
                     a.click()
-                    document.body.removeChild(a)
+                    a.remove()
                     URL.revokeObjectURL(url)
                   } finally {
                     setIsZipLoading(false)
@@ -897,8 +971,9 @@ export default function WorkpaperRecibidosPage() {
                         persistVisibleColumns(Array.from(basic))
                         
                         const order = ['receiverRfc', 'issuerRfc', 'issuerName', 'series', 'folio', 'uuid', 'subtotal', 'totalImpuestosTrasladados', 'totalImpuestosRetenidos', 'discount', 'total']
+                        const orderedColumnKeys = new Set(order)
                         const known = columnDefs.map(c => c.key)
-                        const missing = known.filter(k => !order.includes(k))
+                        const missing = known.filter(k => !orderedColumnKeys.has(k))
                         const newOrder = [...order, ...missing]
                         setColumnOrder(newOrder)
                         persistColumnOrder(newOrder)
@@ -1032,15 +1107,17 @@ export default function WorkpaperRecibidosPage() {
                               >
                                 {c.label}
                               </span>
-                              <Input
-                                className="h-7 text-xs px-2 w-full min-w-[100px]"
-                                placeholder={`Buscar...`}
-                                value={columnFilters[c.key] || ''}
-                                onChange={(e) => {
-                                  setColumnFilters(prev => ({ ...prev, [c.key]: e.target.value }))
-                                  setInvPage(1)
-                                }}
-                              />
+                              {c.key !== 'paymentStatus' && (
+                                <Input
+                                  className="h-7 text-xs px-2 w-full min-w-[100px]"
+                                  placeholder={`Buscar...`}
+                                  value={columnFilters[c.key] || ''}
+                                  onChange={(e) => {
+                                    setColumnFilters(prev => ({ ...prev, [c.key]: e.target.value }))
+                                    setInvPage(1)
+                                  }}
+                                />
+                              )}
                             </div>
                           </th>
                         ))}
@@ -1054,14 +1131,13 @@ export default function WorkpaperRecibidosPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {invLoading ? (
-                      <tr><td className="px-2 py-3 text-center" colSpan={visibleCols.size + 2}>Cargando...</td></tr>
-                    ) : !hasAppliedDateRange ? (
-                      <tr><td className="px-2 py-3 text-center" colSpan={visibleCols.size + 2}>Selecciona Fecha Inicio y Fecha Fin y pulsa Aplicar para consultar.</td></tr>
-                    ) : invRows.length === 0 ? (
-                      <tr><td className="px-2 py-3 text-center" colSpan={visibleCols.size + 2}>Sin resultados</td></tr>
-                    ) : (
-                      invRows.map((r) => (
+                    <InvoiceTableState
+                      loading={invLoading}
+                      hasDateRange={hasAppliedDateRange}
+                      hasRows={invRows.length > 0}
+                      colSpan={visibleCols.size + 2}
+                    >
+                      {invRows.map((r) => (
                         <Fragment key={r.id}>
                           <tr className="border-t">
                             <td className="px-2 py-2 text-center align-middle whitespace-nowrap">
@@ -1104,7 +1180,7 @@ export default function WorkpaperRecibidosPage() {
                                       a.target = '_blank'
                                       document.body.appendChild(a)
                                       a.click()
-                                      document.body.removeChild(a)
+                                       a.remove()
                                     } catch (error) {
                                       console.error('Error downloading XML:', error)
                                       toast.error('Ocurrió un error al descargar el XML')
@@ -1125,7 +1201,7 @@ export default function WorkpaperRecibidosPage() {
                                       a.target = '_blank'
                                       document.body.appendChild(a)
                                       a.click()
-                                      document.body.removeChild(a)
+                                       a.remove()
                                     } catch (error) {
                                       console.error('Error generating PDF:', error)
                                       toast.error('Ocurrió un error al generar el PDF')
@@ -1145,8 +1221,8 @@ export default function WorkpaperRecibidosPage() {
                             </tr>
                           )}
                         </Fragment>
-                      ))
-                    )}
+                      ))}
+                    </InvoiceTableState>
                   </tbody>
                   {invRows.length > 0 && !invLoading && (
                     <tfoot className="bg-muted/50 border-t font-bold">

@@ -2,6 +2,26 @@
 
 Este archivo documenta los cambios versionados relevantes de la aplicacion.
 
+## v1.21.9 - 2026-11-26
+
+### Resumen
+- **CFDI recibidos canónicos**: El portal de proveedores, la importación M2M y las descargas masivas comparten la persistencia idempotente por organización y UUID, sin alterar los CFDI emitidos ni consolidar registros históricos.
+- **Estatus de pago consistente**: Portal, workpaper de recibidos y reportes aplican las mismas reglas para PUE, PPD y complementos de pago, incluidos los estados manuales.
+- **Validación aislada**: Se completó la cadena de migraciones y fixtures para una base de pruebas PostgreSQL nueva. Jest carga `.env.test` antes de Prisma para impedir que las pruebas usen la base de desarrollo.
+- **Diagnóstico histórico**: Se agregó un comando de solo lectura para identificar coincidencias y conflictos de CFDI entre canales sin consolidar ni modificar registros existentes.
+- **Auditoría de dependencias**: Se documentaron los 107 avisos GHSA únicos del reporte `npm audit`, sus condiciones e impacto potencial. Esta versión no aplica parches a las dependencias; los hallazgos quedan pendientes de revisión y remediación.
+
+### Archivos Afectados Relevantes
+- `src/lib/provider-cfdi-storage.ts`
+- `src/lib/provider-payment-status.ts`
+- `src/app/provider/cfdis-report/page.tsx`
+- `src/app/dashboard_recibidos/workpaper/page.tsx`
+- `tests/jest.setup.cjs`
+- `prisma/migrations/`
+- `scripts/diagnose-provider-cfdi-duplicates.mts`
+- `Vulnerabilidades.md`
+- `Explicacion-vulnerabilidades-npm-audit.md`
+
 ## v1.21.8 - 2026-11-19
 
 ### Resumen

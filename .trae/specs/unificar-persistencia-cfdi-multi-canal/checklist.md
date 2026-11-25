@@ -1,0 +1,23 @@
+# Checklist
+
+- [x] Existe una definición aprobada de qué CFDI son recibidos y cuál es su almacenamiento canónico.
+- [x] La deduplicación usa organización y UUID, sin mezclar tenants.
+- [x] El portal, el JAR y las descargas masivas reutilizan la misma operación idempotente.
+- [x] Dos cargas simultáneas del mismo UUID dejan una sola copia lógica.
+- [x] Los reintentos del JAR no generan duplicados.
+- [x] El XML permanece cifrado y no se exponen ciphertext, llaves ni contenido en logs.
+- [x] El resolver común produce `Pendiente`, `Parcialmente cobrado` y `Pagado` correctamente.
+- [x] El resolver respeta los estados manuales `Inicial`, `En proceso`, `Pagado` y `Completo`.
+- [x] Portal, workpaper y reportes muestran el mismo estado para el mismo UUID.
+- [x] Un CFDI PPD sin REP permanece como `Pendiente`.
+- [x] Un CFDI PPD con REP parcial aparece como `Parcialmente cobrado`.
+- [x] Un CFDI PPD cubierto completamente aparece como `Pagado`.
+- [x] Un CFDI PUE conserva la regla automática acordada.
+- [x] Los CFDI emitidos y flujos legacy no se rompen ni se mezclan con recibidos.
+- [x] El diagnóstico histórico identifica coincidencias y conflictos sin modificar datos.
+- [x] El diagnóstico puede ejecutarse repetidamente sin cambiar registros ni crear copias.
+- [x] Cualquier consolidación histórica queda fuera de esta fase y documentada como trabajo futuro.
+- [x] Los filtros, paginación, exportaciones y totales no duplican CFDI.
+- [x] Las pruebas cubren los tres canales, reintentos, concurrencia y aislamiento multi-organización.
+- [x] TypeScript, ESLint y pruebas focalizadas terminan correctamente.
+- [x] `CHANGELOG.md` registra el cambio después de la validación funcional.

@@ -5,6 +5,16 @@ import { upsertProviderUploadedCfdiComplementProjection } from '@/lib/cfdi-compl
 import { calculateProviderPaymentComplementDueDate } from '@/lib/provider-payment-compliance'
 import { syncProviderReceivedCfdiSummaryRecordChange } from '@/lib/provider-received-cfdi-summary'
 import { parseCfdiDateTime } from '@/lib/cfdi-date'
+import {
+  resolveProviderAutomaticPaymentStatus,
+  resolveProviderPaymentState,
+  type ProviderPaymentStatusValue
+} from '@/lib/provider-payment-status'
+
+export {
+  PROVIDER_PAYMENT_STATUS_VALUES,
+  type ProviderPaymentStatusValue
+} from '@/lib/provider-payment-status'
 
 export type ProviderPersistedPaymentDetail = {
   paymentUuid: string
@@ -23,10 +33,6 @@ export type ProviderPersistedPaymentDetail = {
 type ProviderPersistedPaymentLink = ProviderPersistedPaymentDetail & {
   relatedUuid?: string
 }
-
-export const PROVIDER_PAYMENT_STATUS_VALUES = ['INICIAL', 'EN_PROCESO', 'PAGADO', 'COMPLETO'] as const
-
-export type ProviderPaymentStatusValue = (typeof PROVIDER_PAYMENT_STATUS_VALUES)[number]
 
 export type ProviderPersistedReportRow = {
   id: string
@@ -63,12 +69,6 @@ export type ProviderPersistedReportRow = {
   satEstatusCancelacion: string
   satValidacionEFOS: string
   payments: ProviderPersistedPaymentDetail[]
-}
-
-type ProviderPaymentStateSnapshot = {
-  status: string
-  paymentDate: string
-  source: 'manual' | 'automatic'
 }
 
 export type PersistableProviderAcceptedCfdi = {
@@ -186,8 +186,16 @@ function normalizeText(value: string | null | undefined) {
   return (value || '').trim()
 }
 
+function toNumericText(value: unknown) {
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'bigint') {
+    return value.toString()
+  }
+
+  return value instanceof Prisma.Decimal ? value.toString() : ''
+}
+
 function toNumber(value: unknown, fieldRef: string = 'storage_field') {
-  const raw = String(value ?? '').trim()
+  const raw = toNumericText(value).trim()
   if (!raw) {
     throw new Error(`[PROV-STORAGE-DECIMAL] Valor numérico vacío en campo ${fieldRef}`)
   }
@@ -200,12 +208,20 @@ function toNumber(value: unknown, fieldRef: string = 'storage_field') {
   }
   const parsed = Number(normalized)
   if (!Number.isFinite(parsed)) {
-    throw new Error(`[PROV-STORAGE-DECIMAL] NaN/Inf en ${fieldRef}: ${raw}`)
+    throw new TypeError(`[PROV-STORAGE-DECIMAL] NaN/Inf en ${fieldRef}: ${raw}`)
   }
   if (Math.abs(parsed) > PROVIDER_CFDI_NUMBER_MAX_MAGNITUDE) {
     throw new Error(`[PROV-STORAGE-DECIMAL] Magnitud excedida en ${fieldRef}: ${raw}`)
   }
   return parsed
+}
+
+function getPaymentCurrency(currencies: string[]) {
+  if (currencies.length === 1) {
+    return currencies[0]
+  }
+
+  return currencies.length > 1 ? 'MULTI' : ''
 }
 
 function toIsoString(value: Date | string | null | undefined) {
@@ -219,10 +235,6 @@ function toIsoString(value: Date | string | null | undefined) {
 
   const parsed = new Date(value)
   return Number.isNaN(parsed.getTime()) ? '' : parsed.toISOString()
-}
-
-function normalizePaymentStatus(value: string | null | undefined) {
-  return normalizeText(value).toUpperCase()
 }
 
 function resolveEncryptionKey() {
@@ -352,57 +364,15 @@ export function decryptXmlContent(params: {
   return decrypted.toString('utf8')
 }
 
-function getStatusForInvoice(total: number, metodoPago: string, totalPagado: number) {
-  const normalizedMetodo = normalizeText(metodoPago).toUpperCase()
-
-  if (normalizedMetodo === 'PUE') {
-    return 'Pagado'
-  }
-
-  const saldoPorCobrar = Math.max(total - totalPagado, 0)
-  if (saldoPorCobrar <= 0.01) {
-    return 'Pagado'
-  }
-
-  if (totalPagado > 0.01) {
-    return 'Parcialmente cobrado'
-  }
-
-  if (normalizedMetodo === 'PPD') {
-    return 'Pendiente'
-  }
-
-  return 'Pendiente'
-}
-
-function getEffectivePaymentState(params: {
-  manualStatus: string | null | undefined
-  manualPaymentDate: Date | string | null | undefined
-  automaticStatus: string
-  automaticPaymentDate: string
-}): ProviderPaymentStateSnapshot {
-  const manualStatus = normalizePaymentStatus(params.manualStatus)
-
-  if (manualStatus) {
-    return {
-      status: manualStatus,
-      paymentDate: toIsoString(params.manualPaymentDate),
-      source: 'manual'
-    }
-  }
-
-  return {
-    status: params.automaticStatus,
-    paymentDate: params.automaticPaymentDate,
-    source: 'automatic'
-  }
-}
-
 function mapStoredRecordsToReportRows(records: StoredProviderCfdiRecord[], allowedReceiverRfcs: Set<string>) {
-  const invoiceRecords = records.filter(record => {
-    return record.cfdi_type !== 'P' && allowedReceiverRfcs.has(normalizeRfc(record.receiver_rfc))
+  const reportRecords = records.filter(record => {
+    return allowedReceiverRfcs.has(normalizeRfc(record.receiver_rfc))
   })
-  const invoiceUuidSet = new Set(invoiceRecords.map(record => normalizeText(record.uuid).toUpperCase()))
+  const invoiceUuidSet = new Set(
+    reportRecords
+      .filter(record => record.cfdi_type !== 'P')
+      .map(record => normalizeText(record.uuid).toUpperCase())
+  )
   const paymentsByInvoice = new Map<string, ProviderPersistedPaymentDetail[]>()
 
   records
@@ -436,7 +406,7 @@ function mapStoredRecordsToReportRows(records: StoredProviderCfdiRecord[], allow
       })
     })
 
-  return invoiceRecords
+  return reportRecords
     .map<ProviderPersistedReportRow>(record => {
       const uuid = normalizeText(record.uuid).toUpperCase()
       const payments = (paymentsByInvoice.get(uuid) || [])
@@ -450,10 +420,14 @@ function mapStoredRecordsToReportRows(records: StoredProviderCfdiRecord[], allow
       }, metodoPago.toUpperCase() === 'PUE' ? total : 0)
 
       const saldoPorCobrar = Math.max(total - totalPagado, 0)
-      const latestPayment = payments[payments.length - 1]
+      const latestPayment = payments.at(-1)
       const paymentCurrencies = Array.from(new Set(payments.map(payment => payment.monedaPago).filter(Boolean)))
-      const automaticPaymentStatus = getStatusForInvoice(total, metodoPago, totalPagado)
-      const effectivePaymentState = getEffectivePaymentState({
+      const automaticPaymentStatus = resolveProviderAutomaticPaymentStatus({
+        total,
+        paymentMethod: metodoPago,
+        totalPaid: totalPagado
+      })
+      const effectivePaymentState = resolveProviderPaymentState({
         manualStatus: record.payment_status_manual,
         manualPaymentDate: record.payment_date_manual,
         automaticStatus: automaticPaymentStatus,
@@ -483,7 +457,7 @@ function mapStoredRecordsToReportRows(records: StoredProviderCfdiRecord[], allow
         descuento: toNumber(record.discount),
         total,
         montoPago: payments.reduce((acc, payment) => acc + payment.montoTotalPagos, 0),
-        monedaPago: paymentCurrencies.length === 1 ? paymentCurrencies[0] : paymentCurrencies.length > 1 ? 'MULTI' : '',
+        monedaPago: getPaymentCurrency(paymentCurrencies),
         totalOriginal: total,
         totalPagado,
         saldoPorCobrar,
@@ -512,10 +486,20 @@ export async function persistProviderAcceptedCfdis(params: {
   const companyIdByRfc = new Map(
     params.context.allowedCompanies.map(company => [normalizeRfc(company.rfc), company.id] as const)
   )
+  const records = [...params.records].sort((left, right) => {
+    return normalizeText(left.uuid).toUpperCase().localeCompare(normalizeText(right.uuid).toUpperCase())
+  })
 
   await prisma.$transaction(async tx => {
-    for (const record of params.records) {
+    for (const record of records) {
       const normalizedUuid = normalizeText(record.uuid).toUpperCase()
+      const persistenceLockKey = `${params.context.organizationId}:${normalizedUuid}`
+
+      // Serializes retries from all ingestion channels before reading or updating the same CFDI.
+      await tx.$executeRaw(Prisma.sql`
+        SELECT pg_advisory_xact_lock(hashtext(${persistenceLockKey}))
+      `)
+
       const existingRecord = await tx.providerUploadedCfdi.findUnique({
         where: {
           organizationId_uuid: {
@@ -547,11 +531,11 @@ export async function persistProviderAcceptedCfdis(params: {
         storageId
       })
       const receiverCompanyId = companyIdByRfc.get(normalizeRfc(record.receiverRfc)) || null
-      const paymentLinksJson = typeof record.paymentLinksJson === 'undefined' ? null : JSON.stringify(record.paymentLinksJson)
+      const paymentLinksJson = record.paymentLinksJson === undefined ? null : JSON.stringify(record.paymentLinksJson)
       const issuanceDate = record.issuanceDate ? parseCfdiDateTime(record.issuanceDate) : null
       const certificationDate = record.certificationDate ? parseCfdiDateTime(record.certificationDate, issuanceDate || undefined) : null
 
-      await tx.$executeRaw(
+      const persistedRows = await tx.$queryRaw<Array<{ id: string }>>(
         Prisma.sql`
           INSERT INTO provider_uploaded_cfdis (
             id,
@@ -692,8 +676,21 @@ export async function persistProviderAcceptedCfdis(params: {
             last_validated_at = NOW(),
             upload_count = provider_uploaded_cfdis.upload_count + 1,
             updated_at = NOW()
+          RETURNING id
         `
       )
+      const persistedStorageId = persistedRows[0]?.id
+
+      if (!persistedStorageId) {
+        throw new Error(`No fue posible resolver el registro canónico del CFDI ${normalizedUuid}`)
+      }
+      const persistedEncryptedXml = persistedStorageId === storageId
+        ? encryptedXml
+        : encryptXmlContent(record.xmlContent, {
+            organizationId: params.context.organizationId,
+            providerRfc: record.providerRfc,
+            storageId: persistedStorageId
+          })
 
       await tx.$executeRaw(
         Prisma.sql`
@@ -708,12 +705,12 @@ export async function persistProviderAcceptedCfdis(params: {
             updated_at
           )
           VALUES (
-            ${storageId},
-            ${encryptedXml.ciphertext},
-            ${encryptedXml.iv},
-            ${encryptedXml.authTag},
-            ${encryptedXml.algorithm},
-            ${encryptedXml.keyVersion},
+            ${persistedStorageId},
+            ${persistedEncryptedXml.ciphertext},
+            ${persistedEncryptedXml.iv},
+            ${persistedEncryptedXml.authTag},
+            ${persistedEncryptedXml.algorithm},
+            ${persistedEncryptedXml.keyVersion},
             NOW(),
             NOW()
           )
@@ -728,7 +725,7 @@ export async function persistProviderAcceptedCfdis(params: {
       )
 
       await upsertProviderUploadedCfdiComplementProjection(tx, {
-        providerUploadedCfdiId: storageId,
+        providerUploadedCfdiId: persistedStorageId,
         xmlContent: record.xmlContent
       })
 
@@ -1175,19 +1172,23 @@ export async function updateProviderPaymentStatus(params: {
   })
 
   const total = toNumber(record.total)
-  const automaticStatus = getStatusForInvoice(total, normalizeText(record.payment_method), payments.reduce((acc, payment) => {
-    const equivalencia = payment.equivalenciaDR > 0 ? payment.equivalenciaDR : 1
-    return acc + (payment.montoPagado * equivalencia)
-  }, normalizeText(record.payment_method).toUpperCase() === 'PUE' ? total : 0))
+  const automaticStatus = resolveProviderAutomaticPaymentStatus({
+    total,
+    paymentMethod: normalizeText(record.payment_method),
+    totalPaid: payments.reduce((acc, payment) => {
+      const equivalencia = payment.equivalenciaDR > 0 ? payment.equivalenciaDR : 1
+      return acc + (payment.montoPagado * equivalencia)
+    }, normalizeText(record.payment_method).toUpperCase() === 'PUE' ? total : 0)
+  })
 
-  const currentPaymentState = getEffectivePaymentState({
+  const currentPaymentState = resolveProviderPaymentState({
     manualStatus: record.payment_status_manual,
     manualPaymentDate: record.payment_date_manual,
     automaticStatus,
-    automaticPaymentDate: payments[payments.length - 1]?.paymentDate || ''
+    automaticPaymentDate: payments.at(-1)?.paymentDate || ''
   })
 
-  if (currentPaymentState.status === 'COMPLETO' && params.paymentStatus !== 'COMPLETO') {
+  if (currentPaymentState.manualStatus === 'COMPLETO' && params.paymentStatus !== 'COMPLETO') {
     return {
       ok: false as const,
       status: 409,

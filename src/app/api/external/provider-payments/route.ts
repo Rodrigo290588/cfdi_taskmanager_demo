@@ -153,7 +153,7 @@ export const PATCH = withMachineScope(PAYMENTS_UPDATE_SCOPE, async (request: Nex
 
     if (
       result.currentStatus === 'PAGADO'
-      && result.previousStatus !== 'PAGADO'
+      && result.previousStatus !== 'Pagado'
       && result.currentPaymentDate
     ) {
       try {

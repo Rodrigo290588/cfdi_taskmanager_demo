@@ -1,5 +1,5 @@
 import React from 'react'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import ProviderCfdisReportPage from '../../../src/app/provider/cfdis-report/page'
 
@@ -9,6 +9,17 @@ process.env.NEXT_PUBLIC_APP_URL = 'http://localhost:3000'
 // 2. Mock de fetch
 global.fetch = jest.fn((url: string | Request | URL, options?: RequestInit) => {
   const urlStr = url.toString()
+
+  if (urlStr.includes('/api/tenant/status')) {
+    return Promise.resolve({
+      ok: true,
+      json: () => Promise.resolve({
+        tenant: {
+          organizationId: 'cmnntrppk000502gcp93ketfx'
+        }
+      })
+    })
+  }
 
   // API de Dashboard / Historial
   if (urlStr.includes('/api/provider/cfdis-report')) {
@@ -192,7 +203,9 @@ describe('Portal de Proveedores (/provider/cfdis-report)', () => {
     // Validar título y botón de carga
     expect(screen.getByText(/CFDI del proveedor/i)).toBeInTheDocument()
 
-    // Validar que el historial cargue el mock
+    // La tabla permanece vacía hasta seleccionar un filtro global.
+    fireEvent.change(screen.getByLabelText('UUID'), { target: { value: '11111111-2222-3333-4444-555555555555' } })
+
     await waitFor(() => {
       expect(screen.getByText('11111111-2222-3333-4444-555555555555')).toBeInTheDocument()
       const moneyElements = screen.getAllByText(/\$?1,000\.00/i)
@@ -216,7 +229,8 @@ describe('Portal de Proveedores (/provider/cfdis-report)', () => {
   it('3. Interacción con el Grid y Visores', async () => {
     render(<ProviderCfdisReportPage />)
     
-    // Esperar que cargue el DataGrid y encuentre el UUID (el componente DataTable lo renderiza primero o el nombre del archivo se trunca)
+    fireEvent.change(screen.getByLabelText('UUID'), { target: { value: '11111111-2222-3333-4444-555555555555' } })
+
     await waitFor(() => {
       expect(screen.getByText('11111111-2222-3333-4444-555555555555')).toBeInTheDocument()
     })

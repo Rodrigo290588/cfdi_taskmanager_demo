@@ -13,6 +13,7 @@ import { FACTRONICA_ANEXO20_OK_MESSAGE, validateCfdiWithFactronicaPac } from '@/
 import { SAT_STATUS_OK_MESSAGE, type SatCfdiStatusResult, validateCfdiStatusWithSat } from '@/services/sat-cfdi-status.service'
 import type { PersistableProviderAcceptedCfdi } from '@/lib/provider-cfdi-storage'
 import { MAX_PROVIDER_CFDI_UPLOAD } from '@/lib/provider-cfdi-report.constants'
+import { resolveProviderAutomaticPaymentStatus } from '@/lib/provider-payment-status'
 
 export const PROVIDER_XML_MAX_BYTES = 2 * 1024 * 1024
 export const PROVIDER_ZIP_MAX_ENTRIES = 500
@@ -24,9 +25,7 @@ declare global {
   var __PROVIDER_TEXT_ENCODER_INSTANCE: TextEncoder | undefined
 }
 function getProviderTextEncoder(): TextEncoder {
-  if (!globalThis.__PROVIDER_TEXT_ENCODER_INSTANCE) {
-    globalThis.__PROVIDER_TEXT_ENCODER_INSTANCE = new TextEncoder()
-  }
+  globalThis.__PROVIDER_TEXT_ENCODER_INSTANCE ??= new TextEncoder()
   return globalThis.__PROVIDER_TEXT_ENCODER_INSTANCE
 }
 
@@ -39,7 +38,7 @@ interface JSZipObjectInternals {
 
 const XXE_DTD_SCAN_BYTES = 4096
 const XXE_DTD_BLOCK_PATTERN = /<!(?:DOCTYPE|ENTITY|NOTATION)\b/i
-const PROVIDER_NUL_BYTE_PATTERN = /\u0000/
+const PROVIDER_NUL_BYTE = '\0'
 
 export interface ProviderDomParseResult {
   ok: true
@@ -51,6 +50,14 @@ export interface ProviderDomParseFailure {
   error: string
 }
 
+function getXmlParserMessage(value: unknown, fallback: string) {
+  if (typeof value === 'string') {
+    return value
+  }
+
+  return value instanceof Error ? value.message : fallback
+}
+
 export function safeParseProviderXml(
   xmlRaw: string,
   fileNameRef: string
@@ -59,7 +66,7 @@ export function safeParseProviderXml(
   if (!trimmed) {
     return { ok: false, error: `${fileNameRef}: XML vacio. Carga un CFDI timbrado valido del SAT.` }
   }
-  if (PROVIDER_NUL_BYTE_PATTERN.test(trimmed)) {
+  if (trimmed.includes(PROVIDER_NUL_BYTE)) {
     return { ok: false, error: `${fileNameRef}: XML contiene caracteres nulos prohibidos. El archivo puede estar corrupto o manipulado.` }
   }
 
@@ -84,15 +91,15 @@ export function safeParseProviderXml(
     const parser = new DOMParser({
       errorHandler: {
         warning: (msg: unknown) => {
-          const text = typeof msg === 'string' ? msg : String(msg ?? 'XML warning')
+          const text = getXmlParserMessage(msg, 'XML warning')
           throw new Error(`${fileNameRef}: Advertencia fatal de parseo XML - ${text.slice(0, 220)}`)
         },
         error: (msg: unknown) => {
-          const text = typeof msg === 'string' ? msg : String(msg ?? 'XML error')
+          const text = getXmlParserMessage(msg, 'XML error')
           throw new Error(`${fileNameRef}: Error fatal de parseo XML - ${text.slice(0, 220)}`)
         },
         fatalError: (msg: unknown) => {
-          const text = typeof msg === 'string' ? msg : String(msg ?? 'XML fatal error')
+          const text = getXmlParserMessage(msg, 'XML fatal error')
           throw new Error(`${fileNameRef}: Error fatal irrecuperable de XML - ${text.slice(0, 220)}`)
         }
       }
@@ -103,7 +110,7 @@ export function safeParseProviderXml(
     }
     return { ok: true, doc }
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err ?? 'unknown XML error')
+    const message = getXmlParserMessage(err, 'unknown XML error')
     return {
       ok: false,
       error: message.startsWith(fileNameRef + ':') || message.startsWith(`${fileNameRef}:`)
@@ -111,6 +118,73 @@ export function safeParseProviderXml(
         : `${fileNameRef}: no fue posible leer la estructura interna del XML - ${message.slice(0, 180)}`
     }
   }
+}
+
+function invalidCfdiNumberError(fileNameRef: string, fieldRef: string, raw: string) {
+  return new Error(
+    `${fileNameRef}: campo ${fieldRef} no es un numero decimal valido. Valor recibido: ${raw}`
+  )
+}
+
+function validateStrictCfdiNumberInput(raw: string, fieldRef: string, fileNameRef: string) {
+  if (raw.length > 25) {
+    throw new Error(
+      `${fileNameRef}: campo ${fieldRef} excede longitud maxima permitida (25). Valor recibido: ${raw.slice(0, 32)}`
+    )
+  }
+
+  if (raw.includes(PROVIDER_NUL_BYTE)) {
+    throw new Error(`${fileNameRef}: campo ${fieldRef} contiene caracteres nulos prohibidos.`)
+  }
+}
+
+function normalizeCfdiNumberSeparators(sanitized: string) {
+  const lastComma = sanitized.lastIndexOf(',')
+  const lastDot = sanitized.lastIndexOf('.')
+  if (lastComma !== -1 && lastDot !== -1) {
+    return lastComma > lastDot
+      ? sanitized.replaceAll('.', '').replace(',', '.')
+      : sanitized.replaceAll(',', '')
+  }
+
+  if (lastComma === -1) {
+    return sanitized
+  }
+
+  const commas = sanitized.split(',').length - 1
+  const decimalPart = sanitized.slice(lastComma + 1)
+  const isDecimalComma = commas === 1
+    && decimalPart.length >= 1
+    && decimalPart.length <= 8
+    && /^\d+$/.test(decimalPart)
+
+  return isDecimalComma
+    ? sanitized.replace(',', '.')
+    : sanitized.replaceAll(',', '')
+}
+
+function parseValidatedCfdiNumber(
+  sanitized: string,
+  raw: string,
+  fieldRef: string,
+  fileNameRef: string
+) {
+  if (!sanitized || ['-', '+', '.', ',', '-.'].includes(sanitized)) {
+    throw invalidCfdiNumberError(fileNameRef, fieldRef, raw)
+  }
+
+  const parsed = Number(normalizeCfdiNumberSeparators(sanitized))
+  if (!Number.isFinite(parsed) || Number.isNaN(parsed)) {
+    throw invalidCfdiNumberError(fileNameRef, fieldRef, raw)
+  }
+
+  if (Math.abs(parsed) > PROVIDER_CFDI_NUMBER_MAX_MAGNITUDE) {
+    throw new Error(
+      `${fileNameRef}: campo ${fieldRef} excede magnitud maxima permitida de $9.999T MXN. Valor detectado: ${parsed}`
+    )
+  }
+
+  return parsed
 }
 
 export function parseStrictCfdiNumber(
@@ -122,44 +196,10 @@ export function parseStrictCfdiNumber(
   if (!raw) {
     return 0
   }
-  if (raw.length > 25) {
-    throw new Error(`${fileNameRef}: campo ${fieldRef} excede longitud maxima permitida (25). Valor recibido: ${raw.slice(0, 32)}`)
-  }
-  if (PROVIDER_NUL_BYTE_PATTERN.test(raw)) {
-    throw new Error(`${fileNameRef}: campo ${fieldRef} contiene caracteres nulos prohibidos.`)
-  }
+  validateStrictCfdiNumberInput(raw, fieldRef, fileNameRef)
+
   const sanitized = raw.replace(/[^\d.,\-+eE]/g, '')
-  if (!sanitized || sanitized === '-' || sanitized === '+' || sanitized === '.' || sanitized === ',' || sanitized === '-.') {
-    throw new Error(`${fileNameRef}: campo ${fieldRef} no es un numero decimal valido. Valor recibido: ${raw}`)
-  }
-  let normalized = sanitized
-  const lastComma = normalized.lastIndexOf(',')
-  const lastDot = normalized.lastIndexOf('.')
-  if (lastComma !== -1 && lastDot !== -1) {
-    normalized = lastComma > lastDot
-      ? normalized.replace(/\./g, '').replace(',', '.')
-      : normalized.replace(/,/g, '')
-  } else if (lastComma !== -1) {
-    const commas = (normalized.match(/,/g) || []).length
-    const decimalPartLength = normalized.slice(lastComma + 1).length
-    if (commas === 1 && decimalPartLength >= 1 && decimalPartLength <= 8 && /^\d+$/.test(normalized.slice(lastComma + 1))) {
-      normalized = normalized.replace(',', '.')
-    } else {
-      normalized = normalized.replace(/,/g, '')
-    }
-  }
-  const parsed = Number(normalized)
-  if (!Number.isFinite(parsed)) {
-    throw new Error(`${fileNameRef}: campo ${fieldRef} no es un numero decimal valido. Valor recibido: ${raw}`)
-  }
-  if (Number.isNaN(parsed)) {
-    throw new Error(`${fileNameRef}: campo ${fieldRef} no es un numero valido (NaN). Valor recibido: ${raw}`)
-  }
-  const magnitude = Math.abs(parsed)
-  if (magnitude > PROVIDER_CFDI_NUMBER_MAX_MAGNITUDE) {
-    throw new Error(`${fileNameRef}: campo ${fieldRef} excede magnitud maxima permitida de $9.999T MXN. Valor detectado: ${parsed}`)
-  }
-  return parsed
+  return parseValidatedCfdiNumber(sanitized, raw, fieldRef, fileNameRef)
 }
 
 export type ProviderContext = {
@@ -338,7 +378,7 @@ function hasExactResicoIsrRetention(root: Document | Element) {
   return retenciones.some((retencionNode) => {
     const impuesto = normalizeText(getAttributeValue(retencionNode, 'Impuesto')).toUpperCase()
     const tasaRaw = normalizeText(getAttributeValue(retencionNode, 'TasaOCuota'))
-    const tasa = tasaRaw ? Number(tasaRaw) : NaN
+    const tasa = tasaRaw ? Number.parseFloat(tasaRaw) : Number.NaN
 
     return impuesto === '001'
       && Number.isFinite(tasa)
@@ -362,6 +402,88 @@ function hasAttribute(element: Element | null | undefined, attributeName: string
   return false
 }
 
+function validateRequiredCfdiDecimal(
+  errors: string[],
+  value: string,
+  fieldName: string,
+  ref: string,
+  missingMessage: string,
+  invalidMessage: string
+) {
+  if (!value) {
+    errors.push(missingMessage)
+    return
+  }
+
+  try {
+    parseStrictCfdiNumber(value, fieldName, ref)
+  } catch (parseErr) {
+    errors.push(parseErr instanceof Error ? parseErr.message : invalidMessage)
+  }
+}
+
+function parseRequiredCfdiDecimal(
+  errors: string[],
+  value: string,
+  fieldName: string,
+  ref: string,
+  missingMessage: string,
+  invalidMessage: string
+): number | null {
+  if (!value) {
+    errors.push(missingMessage)
+    return null
+  }
+
+  try {
+    return parseStrictCfdiNumber(value, fieldName, ref)
+  } catch (parseErr) {
+    errors.push(parseErr instanceof Error ? parseErr.message : invalidMessage)
+    return null
+  }
+}
+
+function validateExemptIvaTraslado(
+  errors: string[],
+  trasladoRef: string,
+  hasTasaOCuota: boolean,
+  hasImporte: boolean
+) {
+  if (hasTasaOCuota) {
+    errors.push(`${trasladoRef} el campo TasaOCuota no debe existir en el Traslado IVA exento (ObjetoImp=02 y TipoFactor=Exento).`)
+  }
+  if (hasImporte) {
+    errors.push(`${trasladoRef} el campo Importe no debe existir en el Traslado IVA exento (ObjetoImp=02 y TipoFactor=Exento).`)
+  }
+}
+
+function validateTaxableIvaTraslado(
+  errors: string[],
+  trasladoRef: string,
+  tipoFactor: string,
+  tasaRaw: string,
+  importeRaw: string,
+  hasTasaOCuota: boolean,
+  hasImporte: boolean
+) {
+  validateRequiredCfdiDecimal(
+    errors,
+    hasTasaOCuota ? tasaRaw || '0' : '',
+    'TasaOCuota',
+    trasladoRef,
+    `${trasladoRef} el campo TasaOCuota es obligatorio cuando el TipoFactor es '${tipoFactor}'.`,
+    `${trasladoRef} el campo TasaOCuota del Traslado IVA debe ser un valor numérico válido.`
+  )
+  validateRequiredCfdiDecimal(
+    errors,
+    hasImporte ? importeRaw || '0' : '',
+    'Importe',
+    trasladoRef,
+    `${trasladoRef} el campo Importe es obligatorio cuando el TipoFactor es '${tipoFactor}'.`,
+    `${trasladoRef} el campo Importe del Traslado IVA debe ser un valor numérico válido.`
+  )
+}
+
 function validateObjetoImp02IvaTraslado(trasladoNode: Element, trasladoRef: string): string[] {
   const errors: string[] = []
   const tipoFactor = normalizeText(getAttributeValue(trasladoNode, 'TipoFactor')).toUpperCase()
@@ -376,51 +498,77 @@ function validateObjetoImp02IvaTraslado(trasladoNode: Element, trasladoRef: stri
     errors.push(`${trasladoRef} el campo TipoFactor del Traslado IVA es obligatorio y no está presente.`)
   }
 
-  if (!baseRaw) {
-    errors.push(`${trasladoRef} el campo Base del Traslado IVA es obligatorio y no está presente.`)
-  } else {
-    try {
-      parseStrictCfdiNumber(baseRaw, 'Base', trasladoRef)
-    } catch (parseErr) {
-      errors.push(parseErr instanceof Error ? parseErr.message : `${trasladoRef} el campo Base del Traslado IVA debe ser un valor numérico válido (valor recibido: '${baseRaw}').`)
-    }
-  }
+  validateRequiredCfdiDecimal(
+    errors,
+    baseRaw,
+    'Base',
+    trasladoRef,
+    `${trasladoRef} el campo Base del Traslado IVA es obligatorio y no está presente.`,
+    `${trasladoRef} el campo Base del Traslado IVA debe ser un valor numérico válido (valor recibido: '${baseRaw}').`
+  )
 
   if (impuesto !== '002' && impuesto !== 'IVA') {
     errors.push(`${trasladoRef} el campo Impuesto del Traslado IVA debe contener exactamente el valor '002' (valor recibido: '${impuesto || '(vacío)'}').`)
   }
 
   if (tipoFactor === 'EXENTO') {
-    if (hasTasaOCuota) {
-      errors.push(`${trasladoRef} el campo TasaOCuota no debe existir en el Traslado IVA exento (ObjetoImp=02 y TipoFactor=Exento).`)
-    }
-    if (hasImporte) {
-      errors.push(`${trasladoRef} el campo Importe no debe existir en el Traslado IVA exento (ObjetoImp=02 y TipoFactor=Exento).`)
-    }
+    validateExemptIvaTraslado(errors, trasladoRef, hasTasaOCuota, hasImporte)
   } else if (tipoFactor === 'TASA' || tipoFactor === 'CUOTA') {
-    if (!hasTasaOCuota) {
-      errors.push(`${trasladoRef} el campo TasaOCuota es obligatorio cuando el TipoFactor es '${tipoFactor}'.`)
-    } else {
-      try {
-        parseStrictCfdiNumber(tasaRaw, 'TasaOCuota', trasladoRef)
-      } catch (parseErr) {
-        errors.push(parseErr instanceof Error ? parseErr.message : `${trasladoRef} el campo TasaOCuota del Traslado IVA debe ser un valor numérico válido.`)
-      }
-    }
-    if (!hasImporte) {
-      errors.push(`${trasladoRef} el campo Importe es obligatorio cuando el TipoFactor es '${tipoFactor}'.`)
-    } else {
-      try {
-        parseStrictCfdiNumber(importeRaw, 'Importe', trasladoRef)
-      } catch (parseErr) {
-        errors.push(parseErr instanceof Error ? parseErr.message : `${trasladoRef} el campo Importe del Traslado IVA debe ser un valor numérico válido.`)
-      }
-    }
+    validateTaxableIvaTraslado(
+      errors,
+      trasladoRef,
+      tipoFactor,
+      tasaRaw,
+      importeRaw,
+      hasTasaOCuota,
+      hasImporte
+    )
   } else if (tipoFactor) {
     errors.push(`${trasladoRef} el campo TipoFactor del Traslado IVA tiene un valor inválido: '${tipoFactor}'.`)
   }
 
   return errors
+}
+
+function validateRetentionTipoFactor(errors: string[], tipoFactor: string, retencionRef: string) {
+  if (!tipoFactor) {
+    errors.push(`${retencionRef} el campo TipoFactor de la Retención es obligatorio y no está presente.`)
+  } else if (tipoFactor === 'EXENTO') {
+    errors.push(`${retencionRef} en Retenciones no existe la figura de TipoFactor 'Exento'; se esperaba 'Tasa' (valor recibido: 'Exento').`)
+  }
+}
+
+function validateRetentionAmount(props: Readonly<{
+  errors: string[]
+  base: number | null
+  rate: number | null
+  amount: number | null
+  baseRaw: string
+  rateRaw: string
+  amountRaw: string
+  retencionRef: string
+}>) {
+  const {
+    errors,
+    base,
+    rate,
+    amount,
+    baseRaw,
+    rateRaw,
+    amountRaw,
+    retencionRef
+  } = props
+
+  if (base === null || rate === null || amount === null) {
+    return
+  }
+
+  const expected = base * rate
+  const difference = Math.abs(expected - amount)
+  const tolerance = Math.max(1e-4, Math.abs(expected) * 1e-4)
+  if (difference > tolerance) {
+    errors.push(`${retencionRef} el campo Importe de la Retención (${amountRaw}) no coincide con el cálculo Base × TasaOCuota (${baseRaw} × ${rateRaw} = ${expected.toFixed(6)}; diferencia ${difference.toFixed(6)}).`)
+  }
 }
 
 function validateObjetoImp02Retencion(retencionNode: Element, retencionRef: string): string[] {
@@ -431,51 +579,35 @@ function validateObjetoImp02Retencion(retencionNode: Element, retencionRef: stri
   const tasaRaw = normalizeText(getAttributeValue(retencionNode, 'TasaOCuota'))
   const importeRaw = normalizeText(getAttributeValue(retencionNode, 'Importe'))
 
-  if (!tipoFactor) {
-    errors.push(`${retencionRef} el campo TipoFactor de la Retención es obligatorio y no está presente.`)
-  } else if (tipoFactor === 'EXENTO') {
-    errors.push(`${retencionRef} en Retenciones no existe la figura de TipoFactor 'Exento'; se esperaba 'Tasa' (valor recibido: 'Exento').`)
-  }
-  let baseNum: number | null = null
-  let tasaNum: number | null = null
-  if (!baseRaw) {
-    errors.push(`${retencionRef} el campo Base de la Retención es obligatorio y no está presente.`)
-  } else {
-    try {
-      baseNum = parseStrictCfdiNumber(baseRaw, 'Base', retencionRef)
-    } catch (parseErr) {
-      errors.push(parseErr instanceof Error ? parseErr.message : `${retencionRef} el campo Base de la Retención debe ser un valor numérico válido (valor recibido: '${baseRaw}').`)
-    }
-  }
+  validateRetentionTipoFactor(errors, tipoFactor, retencionRef)
+  const base = parseRequiredCfdiDecimal(
+    errors, baseRaw, 'Base', retencionRef,
+    `${retencionRef} el campo Base de la Retención es obligatorio y no está presente.`,
+    `${retencionRef} el campo Base de la Retención debe ser un valor numérico válido (valor recibido: '${baseRaw}').`
+  )
   if (!impuesto) {
     errors.push(`${retencionRef} el campo Impuesto de la Retención es obligatorio y no está presente.`)
   }
-  if (!tasaRaw) {
-    errors.push(`${retencionRef} el campo TasaOCuota de la Retención es obligatorio y no está presente.`)
-  } else {
-    try {
-      tasaNum = parseStrictCfdiNumber(tasaRaw, 'TasaOCuota', retencionRef)
-    } catch (parseErr) {
-      errors.push(parseErr instanceof Error ? parseErr.message : `${retencionRef} el campo TasaOCuota de la Retención debe ser un valor numérico válido (valor recibido: '${tasaRaw}').`)
-    }
-  }
-  if (!importeRaw) {
-    errors.push(`${retencionRef} el campo Importe de la Retención es obligatorio y no está presente.`)
-  } else {
-    try {
-      const importeNum = parseStrictCfdiNumber(importeRaw, 'Importe', retencionRef)
-      if (baseNum !== null && tasaNum !== null) {
-        const expected = baseNum * tasaNum
-        const diff = Math.abs(expected - importeNum)
-        const tolerance = Math.max(1e-4, Math.abs(expected) * 1e-4)
-        if (diff > tolerance) {
-          errors.push(`${retencionRef} el campo Importe de la Retención (${importeRaw}) no coincide con el cálculo Base × TasaOCuota (${baseRaw} × ${tasaRaw} = ${expected.toFixed(6)}; diferencia ${diff.toFixed(6)}).`)
-        }
-      }
-    } catch (parseErr) {
-      errors.push(parseErr instanceof Error ? parseErr.message : `${retencionRef} el campo Importe de la Retención debe ser un valor numérico válido (valor recibido: '${importeRaw}').`)
-    }
-  }
+  const rate = parseRequiredCfdiDecimal(
+    errors, tasaRaw, 'TasaOCuota', retencionRef,
+    `${retencionRef} el campo TasaOCuota de la Retención es obligatorio y no está presente.`,
+    `${retencionRef} el campo TasaOCuota de la Retención debe ser un valor numérico válido (valor recibido: '${tasaRaw}').`
+  )
+  const amount = parseRequiredCfdiDecimal(
+    errors, importeRaw, 'Importe', retencionRef,
+    `${retencionRef} el campo Importe de la Retención es obligatorio y no está presente.`,
+    `${retencionRef} el campo Importe de la Retención debe ser un valor numérico válido (valor recibido: '${importeRaw}').`
+  )
+  validateRetentionAmount({
+    errors,
+    base,
+    rate,
+    amount,
+    baseRaw,
+    rateRaw: tasaRaw,
+    amountRaw: importeRaw,
+    retencionRef
+  })
   return errors
 }
 
@@ -484,45 +616,52 @@ function isIvaTrasladoNode(trasladoNode: Element) {
   return impuesto === '002' || impuesto === 'IVA'
 }
 
+function addValidationErrors(reasons: Set<string>, errors: string[]) {
+  errors.forEach(error => reasons.add(error))
+}
+
+function validateObjetoImpConcept(conceptoNode: Element, conceptIndex: number, reasons: Set<string>) {
+  const objetoImp = normalizeText(getAttributeValue(conceptoNode, 'ObjetoImp')).toUpperCase()
+  if (!objetoImp) return
+
+  const conceptoRef = `[Concepto #${conceptIndex + 1}]`
+  const conceptImpuestos = getFirstElementByLocalName(conceptoNode, 'Impuestos')
+  const traslados = conceptImpuestos ? getElementsByLocalName(conceptImpuestos, 'Traslado') : []
+  const retenciones = conceptImpuestos ? getElementsByLocalName(conceptImpuestos, 'Retencion') : []
+  const ivaTraslados = traslados.filter(node => isIvaTrasladoNode(node))
+
+  if (objetoImp === '02') {
+    if (!conceptImpuestos || (traslados.length === 0 && retenciones.length === 0)) {
+      reasons.add(`${conceptoRef} ObjetoImp=02 (SÍ objeto del impuesto) debe contener al menos una sección de cfdi:Traslados o cfdi:Retenciones dentro del nodo cfdi:Impuestos del concepto; no se localizó ninguno.`)
+      return
+    }
+
+    ivaTraslados.forEach((trasladoNode, index) => {
+      addValidationErrors(
+        reasons,
+        validateObjetoImp02IvaTraslado(trasladoNode, `${conceptoRef}[Traslado #${index + 1}]`)
+      )
+    })
+    retenciones.forEach((retencionNode, index) => {
+      addValidationErrors(
+        reasons,
+        validateObjetoImp02Retencion(retencionNode, `${conceptoRef}[Retención #${index + 1}]`)
+      )
+    })
+    return
+  }
+
+  if ((objetoImp === '01' || objetoImp === '03') && ivaTraslados.length > 0) {
+    reasons.add(`${conceptoRef} ObjetoImp=${objetoImp} (01=No objeto de impuesto / 03=Art. 140 RLIVA) pero contiene Traslado IVA desglosado.`)
+  }
+}
+
 function evaluateObjetoImpTaxMismatch(root: Document | Element) {
   const conceptos = getElementsByLocalName(root, 'Concepto')
   const reasons = new Set<string>()
 
   conceptos.forEach((conceptoNode, conceptIndex) => {
-    const objetoImp = normalizeText(getAttributeValue(conceptoNode, 'ObjetoImp')).toUpperCase()
-    if (!objetoImp) return
-
-    const conceptoRef = `[Concepto #${conceptIndex + 1}]`
-    const conceptImpuestos = getFirstElementByLocalName(conceptoNode, 'Impuestos')
-    const traslados = conceptImpuestos ? getElementsByLocalName(conceptImpuestos, 'Traslado') : []
-    const retenciones = conceptImpuestos ? getElementsByLocalName(conceptImpuestos, 'Retencion') : []
-    const hasAnyTraslado = traslados.length > 0
-    const hasAnyRetencion = retenciones.length > 0
-    const ivaTraslados = traslados.filter(node => isIvaTrasladoNode(node))
-    const hasAnyIvaTraslado = ivaTraslados.length > 0
-
-    if (objetoImp === '02') {
-      if (!conceptImpuestos || (!hasAnyTraslado && !hasAnyRetencion)) {
-        reasons.add(`${conceptoRef} ObjetoImp=02 (SÍ objeto del impuesto) debe contener al menos una sección de cfdi:Traslados o cfdi:Retenciones dentro del nodo cfdi:Impuestos del concepto; no se localizó ninguno.`)
-      } else {
-        if (hasAnyIvaTraslado) {
-          ivaTraslados.forEach((trasladoNode, tIdx) => {
-            const trasladoRef = `${conceptoRef}[Traslado #${tIdx + 1}]`
-            const specificErrors = validateObjetoImp02IvaTraslado(trasladoNode, trasladoRef)
-            specificErrors.forEach(msg => reasons.add(msg))
-          })
-        }
-        if (hasAnyRetencion) {
-          retenciones.forEach((retencionNode, rIdx) => {
-            const retencionRef = `${conceptoRef}[Retención #${rIdx + 1}]`
-            const specificErrors = validateObjetoImp02Retencion(retencionNode, retencionRef)
-            specificErrors.forEach(msg => reasons.add(msg))
-          })
-        }
-      }
-    } else if ((objetoImp === '01' || objetoImp === '03') && hasAnyIvaTraslado) {
-      reasons.add(`${conceptoRef} ObjetoImp=${objetoImp} (01=No objeto de impuesto / 03=Art. 140 RLIVA) pero contiene Traslado IVA desglosado.`)
-    }
+    validateObjetoImpConcept(conceptoNode, conceptIndex, reasons)
   })
 
   return {
@@ -642,30 +781,7 @@ function formatCandidateProcessingError(error: unknown, fileName: string) {
   return `${fileName}: no fue posible procesar el XML. Verifica que el archivo no esté dañado y corresponda a un CFDI timbrado válido.`
 }
 
-function getStatusForInvoice(invoice: ParsedInvoiceCandidate, totalPagado: number) {
-  const normalizedMetodo = invoice.metodoPago.trim().toUpperCase()
-
-  if (normalizedMetodo === 'PUE') {
-    return 'Pagado'
-  }
-
-  const saldoPorCobrar = Math.max(invoice.total - totalPagado, 0)
-  if (saldoPorCobrar <= 0.01) {
-    return 'Pagado'
-  }
-
-  if (totalPagado > 0.01) {
-    return 'Parcialmente cobrado'
-  }
-
-  if (normalizedMetodo === 'PPD') {
-    return 'Pendiente'
-  }
-
-  return 'Pendiente'
-}
-
-async function extractXmlCandidates(files: File[]) {
+async function extractXmlCandidates(files: File[]) { // NOSONAR: ordered, fail-closed ZIP security flow
   const candidates: XmlCandidate[] = []
   const errors: string[] = []
   const encoder = getProviderTextEncoder()
@@ -732,12 +848,12 @@ async function extractXmlCandidates(files: File[]) {
 
         for (const entry of entries) {
           const rawName = entry.name
-          if (PROVIDER_NUL_BYTE_PATTERN.test(rawName)) {
+          if (rawName.includes(PROVIDER_NUL_BYTE)) {
             errors.push(fileError(file.name, `el ZIP contiene una entrada con caracteres nulos prohibidos en el nombre: ${rawName.slice(0, 64)}`))
             continue
           }
           const safeName = rawName.split('/').pop()?.split('\\').pop()?.trim() || rawName
-          if (!safeName || !safeName.toLowerCase().endsWith('.xml')) {
+          if (!safeName?.toLowerCase().endsWith('.xml')) {
             continue
           }
           candidates.push({
@@ -765,7 +881,7 @@ async function extractXmlCandidates(files: File[]) {
       errors.push(fileError(file.name, `XML supera maximo permitido de ${PROVIDER_XML_MAX_BYTES} bytes (tamaño: ${xmlBytes})`))
       continue
     }
-    if (PROVIDER_NUL_BYTE_PATTERN.test(file.name)) {
+    if (file.name.includes(PROVIDER_NUL_BYTE)) {
       errors.push(fileError(file.name, 'nombre de archivo contiene caracteres nulos prohibidos'))
       continue
     }
@@ -926,7 +1042,15 @@ function parseInvoiceCandidate(
   }
 }
 
-export async function buildProviderReportFromXmlCandidates(params: {
+function getPaymentCurrency(currencies: string[]) {
+  if (currencies.length === 1) {
+    return currencies[0]
+  }
+
+  return currencies.length > 1 ? 'MULTI' : ''
+}
+
+export async function buildProviderReportFromXmlCandidates(params: { // NOSONAR: orchestrates the atomic CFDI intake flow
   candidates: ProviderXmlCandidateInput[]
   context: ProviderContext
   uploadedAt?: Date
@@ -1178,7 +1302,7 @@ export async function buildProviderReportFromXmlCandidates(params: {
       }, invoice.metodoPago.trim().toUpperCase() === 'PUE' ? invoice.total : 0)
 
       const saldoPorCobrar = Math.max(invoice.total - totalPagado, 0)
-      const latestPayment = payments[payments.length - 1]
+      const latestPayment = payments.at(-1)
       const paymentCurrencies = Array.from(new Set(payments.map(payment => payment.monedaPago).filter(Boolean)))
 
       return {
@@ -1196,7 +1320,11 @@ export async function buildProviderReportFromXmlCandidates(params: {
         fechaComprobante: invoice.fechaComprobante,
         fechaRecepcion: invoice.fechaRecepcion,
         metodoPago: invoice.metodoPago,
-        estatusPago: getStatusForInvoice(invoice, totalPagado),
+        estatusPago: resolveProviderAutomaticPaymentStatus({
+          total: invoice.total,
+          paymentMethod: invoice.metodoPago,
+          totalPaid: totalPagado
+        }),
         fechaPago: latestPayment?.paymentDate || '',
         subtotal: invoice.subtotal,
         totalImpuestosTrasladados: invoice.totalImpuestosTrasladados,
@@ -1204,12 +1332,16 @@ export async function buildProviderReportFromXmlCandidates(params: {
         descuento: invoice.descuento,
         total: invoice.total,
         montoPago: payments.reduce((acc, payment) => acc + payment.montoTotalPagos, 0),
-        monedaPago: paymentCurrencies.length === 1 ? paymentCurrencies[0] : paymentCurrencies.length > 1 ? 'MULTI' : '',
+        monedaPago: getPaymentCurrency(paymentCurrencies),
         totalOriginal: invoice.total,
         totalPagado,
         saldoPorCobrar,
         moneda: invoice.moneda,
-        estatus: getStatusForInvoice(invoice, totalPagado),
+        estatus: resolveProviderAutomaticPaymentStatus({
+          total: invoice.total,
+          paymentMethod: invoice.metodoPago,
+          totalPaid: totalPagado
+        }),
         satCodigoEstatus: invoice.satStatus.codigoEstatus,
         satEstado: invoice.satStatus.estado,
         satEsCancelable: invoice.satStatus.esCancelable,

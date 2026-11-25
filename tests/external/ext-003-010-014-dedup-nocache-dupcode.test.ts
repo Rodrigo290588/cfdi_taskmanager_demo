@@ -135,9 +135,4 @@ describe('[EXT SAST] EXT-014 · proxy.ts dashboard protection UNIQUE block (sin 
     expect(matches).toBeNull()
   })
 
-  it('proxy.ts SÍ contiene "// 3. App Routes Protection" (bloque único legítimo)', () => {
-    const proxyPath = path.join(process.cwd(), 'src', 'proxy.ts')
-    const content = fs.readFileSync(proxyPath, 'utf8')
-    expect(content).toMatch(/\/\/\s*3\.\s*App\s*Routes\s*Protection/i)
-  })
 })

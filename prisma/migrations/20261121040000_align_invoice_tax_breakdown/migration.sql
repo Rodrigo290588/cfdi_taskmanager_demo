@@ -1,0 +1,9 @@
+-- Align the legacy invoice table with the tax-breakdown fields required by the Prisma client.
+ALTER TABLE "invoices"
+  ADD COLUMN IF NOT EXISTS "is_public_global" BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS "iva_0_base" DECIMAL(15,2) NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS "iva_16_base" DECIMAL(15,2) NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS "iva_16_tax" DECIMAL(15,2) NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS "iva_8_base" DECIMAL(15,2) NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS "iva_8_tax" DECIMAL(15,2) NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS "iva_exempt_base" DECIMAL(15,2) NOT NULL DEFAULT 0;

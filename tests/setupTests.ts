@@ -19,6 +19,9 @@ for (const f of envFiles) {
   dotenv.config({ path: f })
 }
 
+// La base de pruebas debe prevalecer sobre variables heredadas de la terminal.
+dotenv.config({ path: ENV_TEST, override: true })
+
 if (!process.env.NEXTAUTH_SECRET || process.env.NEXTAUTH_SECRET.length < 32) {
   process.env.NEXTAUTH_SECRET = 'sast-test-secret-do-not-use-in-production-1234567890abcdef'
 }

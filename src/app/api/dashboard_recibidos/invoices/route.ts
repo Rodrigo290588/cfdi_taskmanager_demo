@@ -20,6 +20,11 @@ import {
   type InvoiceWorkpaperQueryParsed
 } from '@/schemas/dashboard-recibidos'
 import { Permission, hasPermission, type User } from '@/lib/permissions'
+import {
+  resolveProviderAutomaticPaymentStatus,
+  resolveProviderPaymentState,
+  summarizeProviderPaymentLinks
+} from '@/lib/provider-payment-status'
 
 function normalizeText(value: string | null | undefined) {
   return (value || '').trim()
@@ -127,6 +132,8 @@ type ProviderUploadedCfdiWorkpaperRow = Prisma.ProviderUploadedCfdiGetPayload<{
     certificationDate: true
     createdAt: true
     updatedAt: true
+    paymentStatusManual: true
+    paymentDateManual: true
   }
   include: {
     complementIndex: true
@@ -182,6 +189,34 @@ const RESERVED_QUERY_PARAMS = new Set([
 type DynamicFilterState = {
   hasFilterCount: number
   numericProjectionCount: number
+}
+
+type ProviderPaymentLinksRow = {
+  payment_links_json: unknown
+}
+
+async function loadPaymentLinksForWorkpaperRows(params: {
+  organizationId: string
+  companyId: string
+  invoiceUuids: ReadonlyArray<string>
+}): Promise<ProviderPaymentLinksRow[]> {
+  if (params.invoiceUuids.length === 0) {
+    return []
+  }
+
+  return prisma.$queryRaw<ProviderPaymentLinksRow[]>(Prisma.sql`
+    SELECT payment_links_json
+    FROM provider_uploaded_cfdis
+    WHERE organization_id = ${params.organizationId}
+      AND receiver_company_id = ${params.companyId}
+      AND cfdi_type = 'P'
+      AND jsonb_typeof(payment_links_json) = 'array'
+      AND EXISTS (
+        SELECT 1
+        FROM jsonb_array_elements(payment_links_json) AS payment_link
+        WHERE UPPER(COALESCE(payment_link->>'relatedUuid', '')) IN (${Prisma.join(params.invoiceUuids)})
+      )
+  `)
 }
 
 function createDateFilter(dateFrom?: string, dateTo?: string): Prisma.DateTimeFilter | undefined {
@@ -450,6 +485,8 @@ export async function GET(request: NextRequest) {
           certificationDate: true,
           createdAt: true,
           updatedAt: true,
+          paymentStatusManual: true,
+          paymentDateManual: true,
           complementIndex: {
             select: {
               hasPagos: true,
@@ -474,18 +511,41 @@ export async function GET(request: NextRequest) {
       }) as unknown as Promise<ProviderUploadedCfdiWorkpaperRow[]>,
       prisma.providerUploadedCfdi.count({ where })
     ])
+    const invoiceUuids = rows.map(row => normalizeUpperText(row.uuid))
+    const paymentLinkRows = await loadPaymentLinksForWorkpaperRows({
+      organizationId: member.organizationId,
+      companyId,
+      invoiceUuids
+    })
+    const paymentSummaryByInvoice = summarizeProviderPaymentLinks({
+      relatedInvoiceUuids: new Set(invoiceUuids),
+      paymentLinksJsonValues: paymentLinkRows.map(row => row.payment_links_json)
+    })
 
     const pagedInvoices = rows.map(row => {
       const projection = buildProjectionMap({
         attributes: row.complementAttributes,
         complementIndex: row.complementIndex
       })
+      const uuid = normalizeUpperText(row.uuid)
+      const paymentSummary = paymentSummaryByInvoice.get(uuid)
+      const automaticPaymentStatus = resolveProviderAutomaticPaymentStatus({
+        total: toNumber(row.total),
+        paymentMethod: row.paymentMethod,
+        totalPaid: paymentSummary?.totalPaid || 0
+      })
+      const paymentState = resolveProviderPaymentState({
+        manualStatus: row.paymentStatusManual,
+        manualPaymentDate: row.paymentDateManual,
+        automaticStatus: automaticPaymentStatus,
+        automaticPaymentDate: paymentSummary?.latestPaymentDate || ''
+      })
 
       // DR-006 · xmlContent: undefined evita que se serialice. No volcamos nunca el hash ni el ciphertext al listado.
       const base: Record<string, unknown> & { xmlContent?: undefined } = {
         id: row.id,
         issuerFiscalEntityId: row.receiverCompanyId || '',
-        uuid: normalizeUpperText(row.uuid),
+        uuid,
         cfdiType: normalizeUpperText(row.cfdiType),
         series: normalizeText(row.series) || null,
         folio: normalizeText(row.folio) || null,
@@ -512,6 +572,8 @@ export async function GET(request: NextRequest) {
         certificationPac: String(projection.certificationPac ?? ''),
         paymentMethod: normalizeUpperText(row.paymentMethod),
         paymentForm: normalizeUpperText(row.paymentForm),
+        paymentStatus: paymentState.status,
+        paymentDate: paymentState.paymentDate || null,
         cfdiUsage: String(projection.cfdiUsage ?? ''),
         placeOfExpedition: String(projection.placeOfExpedition ?? ''),
         exportKey: String(projection.exportKey ?? ''),

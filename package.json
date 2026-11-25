@@ -1,6 +1,6 @@
 {
   "name": "platfi-intelligence",
-  "version": "1.21.2",
+  "version": "1.21.9",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -22,6 +22,7 @@
     "backfill:invoice-complement-projections": "npx tsx src/scripts/backfill-invoice-complement-projections.ts",
     "backfill:invoice-payment-complement": "npx tsx src/scripts/backfill-invoice-payment-complement.ts",
     "backfill:provider-complement-projections": "npx tsx src/scripts/backfill-provider-complement-projections.ts",
+    "diagnose:provider-cfdi-duplicates": "npx tsx scripts/diagnose-provider-cfdi-duplicates.mts",
     "sync:sat-69b": "npx tsx src/scripts/sync-sat-69b.ts",
     "test": "jest",
     "test:auth": "cross-env NODE_ENV=test jest tests/auth --runInBand --passWithNoTests",

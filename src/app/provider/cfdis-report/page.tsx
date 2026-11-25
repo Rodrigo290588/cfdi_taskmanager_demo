@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, FileCode, FileText, Loader2, RefreshCw, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { ProtectedRoute } from '@/components/protected-route'
@@ -104,6 +104,24 @@ type ProviderColumnKey =
   | 'satEsCancelable'
   | 'satEstatusCancelacion'
   | 'satValidacionEFOS'
+
+type ProviderReportFilters = {
+  startDate: string
+  endDate: string
+  uuid: string
+  cfdiType: string
+  status: string
+}
+
+const PROVIDER_PAGE_SIZE_OPTIONS = [50, 100, 200, 500]
+const PROVIDER_STATUS_OPTIONS = [
+  { value: 'PENDIENTE', label: 'Pendiente' },
+  { value: 'PARCIALMENTE COBRADO', label: 'Parcialmente cobrado' },
+  { value: 'PAGADO', label: 'Pagado' },
+  { value: 'INICIAL', label: 'Inicial' },
+  { value: 'EN_PROCESO', label: 'En proceso' },
+  { value: 'COMPLETO', label: 'Completo' }
+] as const
 
 const providerColumnDefinitions: Array<{
   key: ProviderColumnKey
@@ -268,9 +286,17 @@ function getStatusBadgeVariant(status: string): 'default' | 'secondary' | 'destr
   return 'outline'
 }
 
+function matchesProviderDateRange(value: string, startDate: string, endDate: string) {
+  const rowDate = value ? value.slice(0, 10) : ''
+  if (startDate && (!rowDate || rowDate < startDate)) return false
+  if (endDate && (!rowDate || rowDate > endDate)) return false
+  return true
+}
+
 async function fetchProviderContextData(params: {
   tenantLoading: boolean
   organizationId?: string
+  tenantError?: string | null
   setContextLoading: (value: boolean) => void
   setContextError: (value: string) => void
   setProviderContext: (value: ProviderContext | null) => void
@@ -279,6 +305,7 @@ async function fetchProviderContextData(params: {
   const {
     tenantLoading,
     organizationId,
+    tenantError,
     setContextLoading,
     setContextError,
     setProviderContext,
@@ -287,14 +314,19 @@ async function fetchProviderContextData(params: {
 
   if (tenantLoading) return
 
+  if (!organizationId) {
+    setContextLoading(false)
+    setContextError(tenantError || 'No se pudo determinar la organización activa')
+    setProviderContext(null)
+    setRows([])
+    return
+  }
+
   setContextLoading(true)
   setContextError('')
 
   try {
-    const searchParams = new URLSearchParams()
-    if (organizationId) {
-      searchParams.set('orgId', organizationId)
-    }
+    const searchParams = new URLSearchParams({ orgId: organizationId })
 
     const response = await fetch(`/api/provider/cfdis-report${searchParams.toString() ? `?${searchParams.toString()}` : ''}`, {
       cache: 'no-store'
@@ -315,23 +347,366 @@ async function fetchProviderContextData(params: {
   }
 }
 
+function hasActiveProviderReportFilter(filters: ProviderReportFilters) {
+  return Boolean(
+    filters.startDate
+    || filters.endDate
+    || filters.uuid.trim()
+    || filters.cfdiType !== 'ALL'
+    || filters.status !== 'ALL'
+  )
+}
+
+function filterProviderReportRows(params: {
+  rows: ProviderReportRow[]
+  reportFilters: ProviderReportFilters
+  columnFilters: Partial<Record<ProviderColumnKey, string>>
+}) {
+  return params.rows.filter(row =>
+    matchesProviderDateRange(row.fechaComprobante, params.reportFilters.startDate, params.reportFilters.endDate)
+    && (params.reportFilters.uuid.trim().length === 0
+      || row.uuid.toLowerCase().includes(params.reportFilters.uuid.trim().toLowerCase()))
+    && (params.reportFilters.cfdiType === 'ALL' || row.tipoComprobante === params.reportFilters.cfdiType)
+    && (params.reportFilters.status === 'ALL' || row.estatusPago.trim().toUpperCase() === params.reportFilters.status)
+    && providerColumnDefinitions.every(column => {
+      const filterValue = (params.columnFilters[column.key] || '').trim().toLowerCase()
+      return !filterValue || getRowFilterValue(row, column.key).toLowerCase().includes(filterValue)
+    })
+  )
+}
+
+function calculateProviderReportTotals(rows: ProviderReportRow[], includeRows: boolean) {
+  return (includeRows ? rows : []).reduce(
+    (acc, row) => ({
+      totalOriginal: acc.totalOriginal + row.totalOriginal,
+      totalPagado: acc.totalPagado + row.totalPagado,
+      saldoPorCobrar: acc.saldoPorCobrar + row.saldoPorCobrar
+    }),
+    { totalOriginal: 0, totalPagado: 0, saldoPorCobrar: 0 }
+  )
+}
+
+function openProviderDocument(params: {
+  row: ProviderReportRow
+  organizationId?: string
+  documentType: 'xml' | 'pdf'
+}) {
+  const { row, organizationId, documentType } = params
+  const documentLabel = documentType === 'xml' ? 'XML de la factura' : 'CFDI para generar el PDF'
+
+  if (!row.storageId) {
+    toast.error(`No se encontró el ${documentLabel}`)
+    return
+  }
+
+  if (documentType === 'pdf') {
+    toast.info('Generando PDF...')
+  }
+
+  const searchParams = new URLSearchParams({ id: row.storageId })
+  if (organizationId) {
+    searchParams.set('orgId', organizationId)
+  }
+  window.open(`/api/provider/cfdis-report/${documentType}?${searchParams.toString()}`, '_blank', 'noopener,noreferrer')
+}
+
+function notifyProviderUploadResult(result: {
+  summary?: { acceptedInvoices?: number }
+  errors?: unknown
+  validationMessages?: unknown
+}) {
+  const validationMessages = Array.isArray(result.validationMessages)
+    ? result.validationMessages.filter((message): message is string => typeof message === 'string' && message.trim().length > 0)
+    : []
+  const errors = Array.isArray(result.errors) ? result.errors : []
+  const acceptedInvoices = result.summary?.acceptedInvoices || 0
+
+  validationMessages.forEach(message => toast.success(message))
+
+  if (acceptedInvoices > 0) {
+    toast.success(`Se cargaron ${acceptedInvoices} factura(s) para el proveedor`)
+  }
+
+  if (errors.length === 0) {
+    return
+  }
+
+  toast.error(
+    acceptedInvoices > 0
+      ? `Se cargaron ${acceptedInvoices} CFDI, pero ${errors.length} archivo(s) fueron rechazados. Revisa el detalle en "Archivos rechazados".`
+      : 'No se pudo cargar ningun XML. Revisa el detalle en "Archivos rechazados".'
+  )
+}
+
+async function uploadProviderFiles(params: {
+  files: FileList | null
+  providerContext: ProviderContext | null
+  organizationId?: string
+  setUploading: (value: boolean) => void
+  setRows: (value: ProviderReportRow[]) => void
+  setErrors: (value: string[]) => void
+  setExpandedRows: (value: Record<string, boolean>) => void
+  setCurrentPage: (value: number) => void
+}) {
+  if (!params.files || params.files.length === 0) return
+  if (!params.providerContext) {
+    toast.error('Primero se debe cargar el contexto del proveedor')
+    return
+  }
+
+  params.setUploading(true)
+  try {
+    const formData = new FormData()
+    if (params.organizationId) {
+      formData.append('orgId', params.organizationId)
+    }
+    Array.from(params.files).forEach(file => formData.append('files', file))
+
+    const response = await fetch('/api/provider/cfdis-report', { method: 'POST', body: formData })
+    const result = await response.json()
+    if (!response.ok) {
+      throw new Error(result.error || 'Error al procesar los CFDI del proveedor')
+    }
+
+    params.setRows(result.rows || [])
+    params.setErrors(result.errors || [])
+    params.setExpandedRows({})
+    params.setCurrentPage(1)
+    notifyProviderUploadResult(result)
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : 'Error al procesar los CFDI del proveedor')
+  } finally {
+    params.setUploading(false)
+  }
+}
+
+function RejectedFilesCard({ errors }: Readonly<{ errors: readonly string[] }>) {
+  if (errors.length === 0) {
+    return null
+  }
+
+  return (
+    <Card className="border-destructive/30">
+      <CardHeader>
+        <CardTitle className="text-base">Archivos rechazados</CardTitle>
+        <CardDescription>
+          El sistema muestra los motivos de rechazo detectados durante la validación de XML o ZIP.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-2 text-sm">
+        {errors.slice(0, 10).map((error, index) => (
+          <RejectedFileDetail key={`${error}-${index}`} error={error} />
+        ))}
+        {errors.length > 10 && (
+          <p className="text-xs text-muted-foreground">Se muestran los primeros 10 errores de {errors.length} detectados.</p>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+function RejectedFileDetail({ error }: Readonly<{ error: string }>) {
+  const parsedError = parseRejectedError(error)
+
+  return (
+    <div className="rounded-md border border-destructive/20 bg-destructive/5 px-4 py-3 break-words">
+      <div className="space-y-3">
+        <div className="flex flex-col gap-1 md:flex-row md:items-start md:justify-between">
+          <div>
+            <p className="text-xs uppercase tracking-wide text-destructive/80">Archivo</p>
+            <p className="font-medium text-foreground">{parsedError.fileName}</p>
+          </div>
+          {parsedError.codigoDetectado ? (
+            <Badge variant="destructive" className="w-fit font-mono">
+              {parsedError.codigoDetectado}
+            </Badge>
+          ) : null}
+        </div>
+
+        {parsedError.mensajeHumano ? (
+          <div className="space-y-1">
+            <p className="text-xs uppercase tracking-wide text-muted-foreground">Diagnóstico</p>
+            <p className="leading-6 text-foreground">{parsedError.mensajeHumano}</p>
+          </div>
+        ) : null}
+
+        {parsedError.accionCorrectiva ? (
+          <div className="space-y-1 rounded-md border border-amber-200/60 bg-amber-50/70 px-3 py-2 text-amber-950">
+            <p className="text-xs uppercase tracking-wide text-amber-800">Cómo solucionarlo</p>
+            <p className="leading-6">{parsedError.accionCorrectiva}</p>
+          </div>
+        ) : null}
+
+        {parsedError.responsable ? (
+          <Badge variant="outline">Responsable: {parsedError.responsable}</Badge>
+        ) : null}
+
+        {parsedError.detalleTecnico ? (
+          <details className="rounded-md border border-border/70 bg-background/70 px-3 py-2">
+            <summary className="cursor-pointer text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              Ver detalle técnico
+            </summary>
+            <pre className="mt-2 whitespace-pre-wrap break-words font-mono text-xs leading-5 text-muted-foreground">
+              {parsedError.detalleTecnico}
+            </pre>
+          </details>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+function ProviderReportOverview(props: Readonly<{
+  contextLoading: boolean
+  contextError: string
+  providerContext: ProviderContext | null
+  hasActiveReportFilter: boolean
+  filteredRowCount: number
+  totals: { totalPagado: number; saldoPorCobrar: number }
+}>) {
+  const {
+    contextLoading,
+    contextError,
+    providerContext,
+    hasActiveReportFilter,
+    filteredRowCount,
+    totals
+  } = props
+
+  return (
+    <>
+      <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
+        <div className="flex-1 space-y-3">
+          {!contextLoading && !contextError && providerContext ? (
+            <div className="flex justify-end gap-6 text-sm">
+              <div className="text-right">
+                <p className="text-xs uppercase tracking-wide text-muted-foreground">RFC del proveedor</p>
+                <p className="font-mono font-semibold text-foreground">{providerContext.providerRfc || 'Sin RFC'}</p>
+              </div>
+              <div className="text-right">
+                <p className="text-xs uppercase tracking-wide text-muted-foreground">Nombre del proveedor</p>
+                <p className="font-medium text-foreground">{providerContext.providerName || 'Sin nombre configurado'}</p>
+              </div>
+            </div>
+          ) : null}
+          {contextLoading ? (
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Cargando configuración del proveedor...
+            </div>
+          ) : contextError ? (
+            <div className="rounded-md border border-destructive/40 bg-destructive/5 p-4 text-sm text-destructive">
+              {contextError}
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="grid gap-4 md:grid-cols-3">
+        <Card className="border border-border bg-card">
+          <CardHeader className="pb-2">
+            <CardDescription>Facturas visibles</CardDescription>
+            <CardTitle className="text-2xl">{hasActiveReportFilter ? filteredRowCount : 0}</CardTitle>
+          </CardHeader>
+          <CardContent className="text-xs text-muted-foreground">
+            Facturas válidas ligadas al RFC del proveedor.
+          </CardContent>
+        </Card>
+        <Card className="border border-border bg-card">
+          <CardHeader className="pb-2">
+            <CardDescription>Total pagado</CardDescription>
+            <CardTitle className="text-2xl">{formatCurrency(totals.totalPagado)}</CardTitle>
+          </CardHeader>
+          <CardContent className="text-xs text-muted-foreground">
+            Sumatoria de pagos aplicados a las facturas visibles.
+          </CardContent>
+        </Card>
+        <Card className="border border-border bg-card">
+          <CardHeader className="pb-2">
+            <CardDescription>Saldo por cobrar</CardDescription>
+            <CardTitle className="text-2xl">{formatCurrency(totals.saldoPorCobrar)}</CardTitle>
+          </CardHeader>
+          <CardContent className="text-xs text-muted-foreground">
+            Resultado de total original menos pagos aplicados en la vista filtrada.
+          </CardContent>
+        </Card>
+      </div>
+    </>
+  )
+}
+
+function ProviderReportTableState(props: Readonly<{
+  contextLoading: boolean
+  hasActiveReportFilter: boolean
+  hasVisibleRows: boolean
+  children: ReactNode
+}>) {
+  const colSpan = providerColumnDefinitions.length + 2
+
+  if (props.contextLoading) {
+    return (
+      <TableRow>
+        <TableCell colSpan={colSpan} className="h-24 text-center">
+          <Loader2 className="mx-auto h-6 w-6 animate-spin" />
+        </TableCell>
+      </TableRow>
+    )
+  }
+
+  if (!props.hasActiveReportFilter) {
+    return (
+      <TableRow>
+        <TableCell colSpan={colSpan} className="h-24 text-center text-muted-foreground">
+          Selecciona al menos un filtro para consultar los CFDI del proveedor.
+        </TableCell>
+      </TableRow>
+    )
+  }
+
+  if (!props.hasVisibleRows) {
+    return (
+      <TableRow>
+        <TableCell colSpan={colSpan} className="h-24 text-center">
+          No se encontraron CFDI con los filtros seleccionados.
+        </TableCell>
+      </TableRow>
+    )
+  }
+
+  return <>{props.children}</>
+}
+
 export default function ProviderCfdisReportPage() {
-  const { tenantState, loading: tenantLoading } = useTenant()
+  const { tenantState, loading: tenantLoading, error: tenantError } = useTenant()
   const [providerContext, setProviderContext] = useState<ProviderContext | null>(null)
   const [contextLoading, setContextLoading] = useState(true)
   const [contextError, setContextError] = useState('')
   const [rows, setRows] = useState<ProviderReportRow[]>([])
   const [errors, setErrors] = useState<string[]>([])
+  const [reportFilters, setReportFilters] = useState<ProviderReportFilters>({
+    startDate: '',
+    endDate: '',
+    uuid: '',
+    cfdiType: 'ALL',
+    status: 'ALL'
+  })
   const [columnFilters, setColumnFilters] = useState<Partial<Record<ProviderColumnKey, string>>>({})
   const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({})
   const [uploading, setUploading] = useState(false)
+  const [pageSize, setPageSize] = useState(PROVIDER_PAGE_SIZE_OPTIONS[0])
+  const [currentPage, setCurrentPage] = useState(1)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const updateReportFilters = (changes: Partial<ProviderReportFilters>) => {
+    setCurrentPage(1)
+    setReportFilters(prev => ({ ...prev, ...changes }))
+  }
 
   useEffect(() => {
     const timeoutId = setTimeout(() => {
       void fetchProviderContextData({
         tenantLoading,
         organizationId: tenantState?.organizationId,
+        tenantError,
         setContextLoading,
         setContextError,
         setProviderContext,
@@ -340,39 +715,35 @@ export default function ProviderCfdisReportPage() {
     }, 0)
 
     return () => clearTimeout(timeoutId)
-  }, [tenantLoading, tenantState?.organizationId])
+  }, [tenantError, tenantLoading, tenantState?.organizationId])
 
-  const filteredRows = useMemo(() => {
-    return rows.filter(row =>
-      providerColumnDefinitions.every(column => {
-        const filterValue = (columnFilters[column.key] || '').trim().toLowerCase()
+  const filteredRows = useMemo(
+    () => filterProviderReportRows({ rows, reportFilters, columnFilters }),
+    [rows, reportFilters, columnFilters]
+  )
 
-        if (!filterValue) {
-          return true
-        }
+  const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize))
+  const visiblePage = Math.min(currentPage, totalPages)
+  const hasActiveReportFilter = hasActiveProviderReportFilter(reportFilters)
 
-        return getRowFilterValue(row, column.key).toLowerCase().includes(filterValue)
-      })
-    )
-  }, [rows, columnFilters])
+  const paginatedRows = useMemo(() => {
+    const startIndex = (visiblePage - 1) * pageSize
+    return filteredRows.slice(startIndex, startIndex + pageSize)
+  }, [filteredRows, pageSize, visiblePage])
 
-  const totals = useMemo(() => {
-    return filteredRows.reduce(
-      (acc, row) => {
-        acc.totalOriginal += row.totalOriginal
-        acc.totalPagado += row.totalPagado
-        acc.saldoPorCobrar += row.saldoPorCobrar
-        return acc
-      },
-      { totalOriginal: 0, totalPagado: 0, saldoPorCobrar: 0 }
-    )
-  }, [filteredRows])
+  const visibleRows = hasActiveReportFilter ? paginatedRows : []
+
+  const totals = useMemo(
+    () => calculateProviderReportTotals(filteredRows, hasActiveReportFilter),
+    [filteredRows, hasActiveReportFilter]
+  )
 
   const openFilePicker = () => {
-    if (fileInputRef.current) {
-      fileInputRef.current.value = ''
-      fileInputRef.current.click()
-    }
+    const input = fileInputRef.current
+    if (!input) return
+
+    input.value = ''
+    input.click()
   }
 
   const toggleRow = (uuid: string) => {
@@ -382,231 +753,19 @@ export default function ProviderCfdisReportPage() {
     }))
   }
 
-  const downloadXml = (row: ProviderReportRow) => {
-    if (!row.storageId) {
-      toast.error('No se encontró el XML de la factura')
-      return
-    }
-
-    const params = new URLSearchParams({ id: row.storageId })
-    if (tenantState?.organizationId) {
-      params.set('orgId', tenantState.organizationId)
-    }
-    window.open(`/api/provider/cfdis-report/xml?${params.toString()}`, '_blank', 'noopener,noreferrer')
-  }
-
-  const downloadPdf = (row: ProviderReportRow) => {
-    try {
-      if (!row.storageId) {
-        toast.error('No se encontró el CFDI para generar el PDF')
-        return
-      }
-
-      toast.info('Generando PDF...')
-      const params = new URLSearchParams({ id: row.storageId })
-      if (tenantState?.organizationId) {
-        params.set('orgId', tenantState.organizationId)
-      }
-      window.open(`/api/provider/cfdis-report/pdf?${params.toString()}`, '_blank', 'noopener,noreferrer')
-    } catch (error) {
-      console.error('Error generating PDF:', error)
-      toast.error('Ocurrió un error al generar el PDF')
-    }
-  }
-
-  const handleFiles = async (files: FileList | null) => {
-    if (!files || files.length === 0) return
-    if (!providerContext) {
-      toast.error('Primero se debe cargar el contexto del proveedor')
-      return
-    }
-
-    setUploading(true)
-
-    try {
-      const formData = new FormData()
-      if (tenantState?.organizationId) {
-        formData.append('orgId', tenantState.organizationId)
-      }
-
-      Array.from(files).forEach(file => {
-        formData.append('files', file)
-      })
-
-      const response = await fetch('/api/provider/cfdis-report', {
-        method: 'POST',
-        body: formData
-      })
-      const result = await response.json()
-
-      if (!response.ok) {
-        throw new Error(result.error || 'Error al procesar los CFDI del proveedor')
-      }
-
-      setRows(result.rows || [])
-      setErrors(result.errors || [])
-      setExpandedRows({})
-
-      const validationMessages: string[] = Array.isArray(result.validationMessages)
-        ? result.validationMessages.filter((message: unknown): message is string => typeof message === 'string' && message.trim().length > 0)
-        : []
-
-      validationMessages.forEach(message => {
-        toast.success(message)
-      })
-
-      if ((result.summary?.acceptedInvoices || 0) > 0) {
-        toast.success(`Se cargaron ${result.summary.acceptedInvoices} factura(s) para el proveedor`)
-      }
-
-      if ((result.errors || []).length > 0) {
-        const acceptedInvoices = result.summary?.acceptedInvoices || 0
-        const rejectedFiles = (result.errors || []).length
-
-        if (acceptedInvoices > 0) {
-          toast.error(`Se cargaron ${acceptedInvoices} CFDI, pero ${rejectedFiles} archivo(s) fueron rechazados. Revisa el detalle en "Archivos rechazados".`)
-        } else {
-          toast.error('No se pudo cargar ningun XML. Revisa el detalle en "Archivos rechazados".')
-        }
-      }
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Error al procesar los CFDI del proveedor')
-    } finally {
-      setUploading(false)
-    }
-  }
-
   return (
     <ProtectedRoute>
       <div className="flex-1 space-y-4 p-4 md:p-6 pt-6">
-        <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
-          <div className="flex-1 space-y-3">
-            {!contextLoading && !contextError && providerContext ? (
-              <div className="flex justify-end gap-6 text-sm">
-                <div className="text-right">
-                  <p className="text-xs uppercase tracking-wide text-muted-foreground">RFC del proveedor</p>
-                  <p className="font-mono font-semibold text-foreground">{providerContext.providerRfc || 'Sin RFC'}</p>
-                </div>
-                <div className="text-right">
-                  <p className="text-xs uppercase tracking-wide text-muted-foreground">Nombre del proveedor</p>
-                  <p className="font-medium text-foreground">{providerContext.providerName || 'Sin nombre configurado'}</p>
-                </div>
-              </div>
-            ) : null}
-            {contextLoading ? (
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Cargando configuración del proveedor...
-              </div>
-            ) : contextError ? (
-              <div className="rounded-md border border-destructive/40 bg-destructive/5 p-4 text-sm text-destructive">
-                {contextError}
-              </div>
-            ) : null}
-          </div>
-        </div>
+        <ProviderReportOverview
+          contextLoading={contextLoading}
+          contextError={contextError}
+          providerContext={providerContext}
+          hasActiveReportFilter={hasActiveReportFilter}
+          filteredRowCount={filteredRows.length}
+          totals={totals}
+        />
 
-        <div className="grid gap-4 md:grid-cols-3">
-          <Card className="border border-border bg-card">
-            <CardHeader className="pb-2">
-              <CardDescription>Facturas visibles</CardDescription>
-              <CardTitle className="text-2xl">{filteredRows.length}</CardTitle>
-            </CardHeader>
-            <CardContent className="text-xs text-muted-foreground">
-              Facturas válidas ligadas al RFC del proveedor dentro de la vista actual.
-            </CardContent>
-          </Card>
-          <Card className="border border-border bg-card">
-            <CardHeader className="pb-2">
-              <CardDescription>Total pagado</CardDescription>
-              <CardTitle className="text-2xl">{formatCurrency(totals.totalPagado)}</CardTitle>
-            </CardHeader>
-            <CardContent className="text-xs text-muted-foreground">
-              Sumatoria de pagos aplicados a las facturas visibles.
-            </CardContent>
-          </Card>
-          <Card className="border border-border bg-card">
-            <CardHeader className="pb-2">
-              <CardDescription>Saldo por cobrar</CardDescription>
-              <CardTitle className="text-2xl">{formatCurrency(totals.saldoPorCobrar)}</CardTitle>
-            </CardHeader>
-            <CardContent className="text-xs text-muted-foreground">
-              Resultado de total original menos pagos aplicados en la vista filtrada.
-            </CardContent>
-          </Card>
-        </div>
-
-        {errors.length > 0 && (
-          <Card className="border-destructive/30">
-            <CardHeader>
-              <CardTitle className="text-base">Archivos rechazados</CardTitle>
-              <CardDescription>
-                El sistema muestra los motivos de rechazo detectados durante la validación de XML o ZIP.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-2 text-sm">
-              {errors.slice(0, 10).map((error, index) => (
-                (() => {
-                  const parsedError = parseRejectedError(error)
-
-                  return (
-                    <div key={`${error}-${index}`} className="rounded-md border border-destructive/20 bg-destructive/5 px-4 py-3 break-words">
-                      <div className="space-y-3">
-                        <div className="flex flex-col gap-1 md:flex-row md:items-start md:justify-between">
-                          <div>
-                            <p className="text-xs uppercase tracking-wide text-destructive/80">Archivo</p>
-                            <p className="font-medium text-foreground">{parsedError.fileName}</p>
-                          </div>
-                          {parsedError.codigoDetectado ? (
-                            <Badge variant="destructive" className="w-fit font-mono">
-                              {parsedError.codigoDetectado}
-                            </Badge>
-                          ) : null}
-                        </div>
-
-                        {parsedError.mensajeHumano ? (
-                          <div className="space-y-1">
-                            <p className="text-xs uppercase tracking-wide text-muted-foreground">Diagnóstico</p>
-                            <p className="leading-6 text-foreground">{parsedError.mensajeHumano}</p>
-                          </div>
-                        ) : null}
-
-                        {parsedError.accionCorrectiva ? (
-                          <div className="space-y-1 rounded-md border border-amber-200/60 bg-amber-50/70 px-3 py-2 text-amber-950">
-                            <p className="text-xs uppercase tracking-wide text-amber-800">Cómo solucionarlo</p>
-                            <p className="leading-6">{parsedError.accionCorrectiva}</p>
-                          </div>
-                        ) : null}
-
-                        <div className="flex flex-wrap gap-2">
-                          {parsedError.responsable ? (
-                            <Badge variant="outline">
-                              Responsable: {parsedError.responsable}
-                            </Badge>
-                          ) : null}
-                        </div>
-
-                        {parsedError.detalleTecnico ? (
-                          <details className="rounded-md border border-border/70 bg-background/70 px-3 py-2">
-                            <summary className="cursor-pointer text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                              Ver detalle técnico
-                            </summary>
-                            <pre className="mt-2 whitespace-pre-wrap break-words font-mono text-xs leading-5 text-muted-foreground">
-                              {parsedError.detalleTecnico}
-                            </pre>
-                          </details>
-                        ) : null}
-                      </div>
-                    </div>
-                  )
-                })()
-              ))}
-              {errors.length > 10 && (
-                <p className="text-xs text-muted-foreground">Se muestran los primeros 10 errores de {errors.length} detectados.</p>
-              )}
-            </CardContent>
-          </Card>
-        )}
+        <RejectedFilesCard errors={errors} />
 
         <Card>
           <CardHeader className="flex flex-row items-center justify-between">
@@ -641,12 +800,96 @@ export default function ProviderCfdisReportPage() {
                 multiple
                 className="hidden"
                 onChange={(event) => {
-                  handleFiles(event.target.files)
+                  void uploadProviderFiles({
+                    files: event.target.files,
+                    providerContext,
+                    organizationId: tenantState?.organizationId,
+                    setUploading,
+                    setRows,
+                    setErrors,
+                    setExpandedRows,
+                    setCurrentPage
+                  })
                   event.target.value = ''
                 }}
               />
             </div>
           </CardHeader>
+          <div className="border-y bg-muted/20 px-6 py-4">
+            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
+              <label className="space-y-1 text-xs font-medium text-muted-foreground">
+                <span>Fecha de comprobante (inicio)</span>
+                <Input
+                  type="date"
+                  value={reportFilters.startDate}
+                  onChange={event => updateReportFilters({ startDate: event.target.value })}
+                  className="h-9 bg-background text-sm"
+                />
+              </label>
+              <label className="space-y-1 text-xs font-medium text-muted-foreground">
+                <span>Fecha de comprobante (fin)</span>
+                <Input
+                  type="date"
+                  value={reportFilters.endDate}
+                  onChange={event => updateReportFilters({ endDate: event.target.value })}
+                  className="h-9 bg-background text-sm"
+                />
+              </label>
+              <label className="space-y-1 text-xs font-medium text-muted-foreground">
+                <span>UUID</span>
+                <Input
+                  placeholder="Buscar UUID..."
+                  value={reportFilters.uuid}
+                  onChange={event => updateReportFilters({ uuid: event.target.value })}
+                  className="h-9 bg-background text-sm"
+                />
+              </label>
+              <label className="space-y-1 text-xs font-medium text-muted-foreground">
+                <span>Tipo de comprobante</span>
+                <select
+                  value={reportFilters.cfdiType}
+                  onChange={event => updateReportFilters({ cfdiType: event.target.value })}
+                  className="flex h-9 w-full rounded-lg border-2 border-input bg-background px-3 text-sm text-foreground shadow-sm outline-none focus-visible:border-primary focus-visible:ring-primary/20"
+                >
+                  <option value="ALL">Todos</option>
+                  <option value="I">I - Ingreso</option>
+                  <option value="E">E - Egreso</option>
+                  <option value="T">T - Traslado</option>
+                  <option value="P">P - Pago</option>
+                </select>
+              </label>
+              <label className="space-y-1 text-xs font-medium text-muted-foreground">
+                <span>Estatus de pago</span>
+                <select
+                  value={reportFilters.status}
+                  onChange={event => updateReportFilters({ status: event.target.value })}
+                  className="flex h-9 w-full rounded-lg border-2 border-input bg-background px-3 text-sm text-foreground shadow-sm outline-none focus-visible:border-primary focus-visible:ring-primary/20"
+                >
+                  <option value="ALL">Todos</option>
+                  {PROVIDER_STATUS_OPTIONS.map(option => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span>
+                Mostrando {hasActiveReportFilter ? paginatedRows.length : 0} de {hasActiveReportFilter ? filteredRows.length : 0} registros filtrados.
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setReportFilters({ startDate: '', endDate: '', uuid: '', cfdiType: 'ALL', status: 'ALL' })
+                  setColumnFilters({})
+                  setCurrentPage(1)
+                }}
+              >
+                Limpiar filtros
+              </Button>
+            </div>
+          </div>
           <CardContent>
             <div className="rounded-md border">
               <Table className="min-w-[4100px]">
@@ -686,20 +929,12 @@ export default function ProviderCfdisReportPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {contextLoading ? (
-                    <TableRow>
-                      <TableCell colSpan={providerColumnDefinitions.length + 2} className="h-24 text-center">
-                        <Loader2 className="mx-auto h-6 w-6 animate-spin" />
-                      </TableCell>
-                    </TableRow>
-                  ) : filteredRows.length === 0 ? (
-                    <TableRow>
-                      <TableCell colSpan={providerColumnDefinitions.length + 2} className="h-24 text-center">
-                        Carga CFDI válidos del proveedor para visualizar el reporte.
-                      </TableCell>
-                    </TableRow>
-                  ) : (
-                    filteredRows.map(row => (
+                  <ProviderReportTableState
+                    contextLoading={contextLoading}
+                    hasActiveReportFilter={hasActiveReportFilter}
+                    hasVisibleRows={visibleRows.length > 0}
+                  >
+                    {visibleRows.map(row => (
                       <Fragment key={row.id}>
                         <TableRow key={row.id} className={expandedRows[row.uuid] ? 'bg-muted/50' : ''}>
                           <TableCell>
@@ -749,7 +984,11 @@ export default function ProviderCfdisReportPage() {
                                 variant="outline"
                                 size="icon"
                                 title="XML"
-                                onClick={() => downloadXml(row)}
+                                onClick={() => openProviderDocument({
+                                  row,
+                                  organizationId: tenantState?.organizationId,
+                                  documentType: 'xml'
+                                })}
                               >
                                 <FileCode className="h-4 w-4" />
                               </Button>
@@ -757,7 +996,11 @@ export default function ProviderCfdisReportPage() {
                                 variant="outline"
                                 size="icon"
                                 title="PDF"
-                                onClick={() => downloadPdf(row)}
+                                onClick={() => openProviderDocument({
+                                  row,
+                                  organizationId: tenantState?.organizationId,
+                                  documentType: 'pdf'
+                                })}
                                 className="text-primary bg-transparent hover:bg-primary hover:text-white shadow-sm size-10"
                               >
                                 <FileText className="h-4 w-4" />
@@ -813,10 +1056,50 @@ export default function ProviderCfdisReportPage() {
                           </TableRow>
                         )}
                       </Fragment>
-                    ))
-                  )}
+                    ))}
+                  </ProviderReportTableState>
                 </TableBody>
               </Table>
+            </div>
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+              <div className="text-sm text-muted-foreground">
+                Página {visiblePage} de {totalPages}
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <span>Registros por página</span>
+                  <select
+                    value={pageSize}
+                    onChange={event => {
+                      setCurrentPage(1)
+                      setPageSize(Number(event.target.value))
+                    }}
+                    className="h-9 rounded-lg border-2 border-input bg-background px-2 text-sm text-foreground outline-none focus-visible:border-primary focus-visible:ring-primary/20"
+                  >
+                    {PROVIDER_PAGE_SIZE_OPTIONS.map(option => (
+                      <option key={option} value={option}>{option}</option>
+                    ))}
+                  </select>
+                </label>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={visiblePage <= 1}
+                  onClick={() => setCurrentPage(page => Math.max(1, page - 1))}
+                >
+                  Anterior
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={visiblePage >= totalPages}
+                  onClick={() => setCurrentPage(page => Math.min(totalPages, page + 1))}
+                >
+                  Siguiente
+                </Button>
+              </div>
             </div>
           </CardContent>
         </Card>
