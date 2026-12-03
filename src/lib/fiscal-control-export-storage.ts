@@ -16,7 +16,11 @@ function resolveExportsRoot(): string {
     throw new Error('FISCAL_CONTROL_EXPORTS_DIR is required for asynchronous fiscal exports')
   }
 
-  return path.resolve(/* turbopackIgnore: true */ configured)
+  if (!path.isAbsolute(configured)) {
+    throw new Error('FISCAL_CONTROL_EXPORTS_DIR must be an absolute path')
+  }
+
+  return configured
 }
 
 function resolveEncryptionKey(): Buffer {
@@ -39,10 +43,11 @@ function getArtifactPaths(jobId: string) {
   }
 
   const root = resolveExportsRoot()
+  const separator = /[\\/]$/.test(root) ? '' : path.sep
   return {
     root,
-    filePath: path.join(root, `${jobId}.csv.enc`),
-    metadataPath: path.join(root, `${jobId}.metadata.json`),
+    filePath: `${root}${separator}${jobId}.csv.enc`,
+    metadataPath: `${root}${separator}${jobId}.metadata.json`,
   }
 }
 
@@ -84,7 +89,8 @@ export async function writeEncryptedFiscalExport(
 
 export async function readDecryptedFiscalExport(jobId: string): Promise<Buffer> {
   const { filePath, metadataPath } = getArtifactPaths(jobId)
-  const metadata = JSON.parse(await fs.readFile(metadataPath, 'utf8')) as {
+  // These files are created at runtime outside the project, not bundled at build time.
+  const metadata = JSON.parse(await fs.readFile(/* turbopackIgnore: true */ metadataPath, 'utf8')) as {
     iv?: string
     authTag?: string
     expiresAt?: string
@@ -100,7 +106,7 @@ export async function readDecryptedFiscalExport(jobId: string): Promise<Buffer> 
     Buffer.from(metadata.iv ?? '', 'base64'),
   )
   decipher.setAuthTag(Buffer.from(metadata.authTag ?? '', 'base64'))
-  return Buffer.concat([decipher.update(await fs.readFile(filePath)), decipher.final()])
+  return Buffer.concat([decipher.update(await fs.readFile(/* turbopackIgnore: true */ filePath)), decipher.final()])
 }
 
 export async function deleteFiscalExport(jobId: string): Promise<void> {

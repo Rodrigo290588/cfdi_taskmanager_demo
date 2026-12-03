@@ -2,6 +2,30 @@
 
 Este archivo documenta los cambios versionados relevantes de la aplicacion.
 
+## Sin publicar - 2026-12-03
+
+### Resumen
+- **Piloto de identidad visual**: Paleta azul cobalto y tokens semanticos para claro y oscuro en acceso, encabezado, barra lateral, componentes compartidos y Control Fiscal, sin modificar las consultas fiscales.
+- **Tema y accesibilidad**: Preferencias Claro, Oscuro y Sistema con persistencia por tenant; Toaster acorde al tema; nombres accesibles, foco visible y control del teclado en el menu movil.
+- **Calidad de codigo**: Se atendieron advertencias de SonarQube en la leyenda de Control Fiscal, las preferencias y las props de MainLayout. Se agregaron pruebas de tema, Toaster, componentes visuales y almacenamiento de exportaciones.
+- **Exportaciones**: Ajustes al manejo de rutas de archivos cifrados. Sigue pendiente verificar en un nuevo build que Turbopack deje de trazar archivos ajenos, incluidos respaldos.
+
+### Validacion pendiente
+- La tarea 7 del piloto sigue abierta: falta revisar el manifiesto del build posterior al ultimo ajuste, ampliar la revision visual autenticada en escritorio y recibir aprobacion expresa. Un build que enumere respaldos no debe desplegarse.
+- Este registro y el push a una rama de piloto no autorizan publicacion ni despliegue en produccion.
+
+### Archivos afectados relevantes
+- `src/app/globals.css`
+- `src/app/layout.tsx`
+- `src/app/auth/signin/page.tsx`
+- `src/app/preferences/page.tsx`
+- `src/app/mass-downloads/fiscal-control/page.tsx`
+- `src/components/layout/`
+- `src/components/ui/`
+- `src/lib/fiscal-control-export-storage.ts`
+- `tests/preferences-theme.test.tsx`
+- `.trae/specs/modernizar-identidad-visual-global/`
+
 ## v1.21.9 - 2026-11-26
 
 ### Resumen

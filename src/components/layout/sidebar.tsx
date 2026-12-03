@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback, type ReactNode } from 'react'
+import { useState, useEffect, useCallback, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { signOut, useSession } from 'next-auth/react'
@@ -80,6 +80,7 @@ interface FiscalEntity {
 interface SidebarProps {
   isOpen: boolean
   onToggle: () => void
+  sidebarRef?: Ref<HTMLDivElement>
 }
 
 function formatRoleLabel(entity: FiscalEntity): string {
@@ -177,13 +178,13 @@ function NavCollapsible({
   return (
     <Collapsible open={isOpen} onOpenChange={onOpenChange}>
       <CollapsibleTrigger asChild>
-        <Button variant="ghost" className="w-full justify-start px-3">
+        <Button variant="ghost" className="w-full justify-start px-3 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring">
           <Icon className="h-5 w-5 mr-3" />
           <span className="flex-1 text-left">{title}</span>
           {isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
         </Button>
       </CollapsibleTrigger>
-      <CollapsibleContent className="ml-6 space-y-1 mt-1 border-l border-white/10 pl-2">
+      <CollapsibleContent className="ml-6 space-y-1 mt-1 border-l border-sidebar-border/50 pl-2">
         {children}
       </CollapsibleContent>
     </Collapsible>
@@ -194,17 +195,22 @@ function StatefulNavCollapsible({
   title,
   icon,
   show,
+  activePaths = [],
   children
 }: Readonly<{
   title: string;
   icon: NavIcon;
   show: boolean;
+  activePaths?: string[];
   children: ReactNode;
 }>) {
-  const [isOpen, setIsOpen] = useState(false);
+  const pathname = usePathname()
+  const [openOverride, setOpenOverride] = useState<{ pathname: string; open: boolean } | null>(null)
+  const routeIsActive = activePaths.some(path => pathname === path || pathname.startsWith(`${path}/`))
+  const isOpen = openOverride?.pathname === pathname ? openOverride.open : routeIsActive
   if (!show) return null;
   return (
-    <NavCollapsible title={title} icon={icon} isOpen={isOpen} onOpenChange={setIsOpen}>
+    <NavCollapsible title={title} icon={icon} isOpen={isOpen} onOpenChange={open => setOpenOverride({ pathname, open })}>
       {children}
     </NavCollapsible>
   );
@@ -221,13 +227,13 @@ function MassDownloadsNavGroup({ show }: Readonly<{ show: boolean }>) {
       <SubNavLinkItem href="/mass-downloads" icon={CloudDownload} title="Configuración de llaves privadas" />
       <Collapsible open={requestsOpen} onOpenChange={setRequestsOpen}>
         <CollapsibleTrigger asChild>
-          <Button variant="ghost" className="w-full justify-start px-3 h-auto py-2 text-blue-200 hover:bg-white/10 hover:text-white rounded-full">
+          <Button variant="ghost" className="w-full justify-start px-3 h-auto py-2 text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-full focus-visible:ring-2 focus-visible:ring-sidebar-ring">
             <CloudDownload className="h-4 w-4 mr-3" />
             <span className="flex-1 text-left font-medium text-sm">Solicitud de descargas</span>
             {requestsOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
           </Button>
         </CollapsibleTrigger>
-        <CollapsibleContent className="ml-6 space-y-1 mt-1 border-l border-white/10 pl-2">
+        <CollapsibleContent className="ml-6 space-y-1 mt-1 border-l border-sidebar-border/50 pl-2">
           <SubNavLinkItem href="/mass-downloads/requests" icon={Plus} title="Nueva Solicitud" />
           <SubNavLinkItem href="/mass-downloads/requests/monitor" icon={BarChart3} title="Monitor de solicitud de peticiones" />
         </CollapsibleContent>
@@ -261,16 +267,16 @@ function CompaniesNavGroup({
         <Button
           variant="ghost"
           className={cn(
-            "w-full justify-start px-4 py-2 rounded-full hover:bg-white/10 hover:text-white transition-all duration-200",
-            pathname?.startsWith('/companies') ? "bg-white/20 text-white font-semibold shadow-inner" : "text-blue-100"
+            "w-full justify-start px-4 py-2 rounded-full hover:bg-sidebar-accent hover:text-sidebar-accent-foreground transition-colors focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+            pathname?.startsWith('/companies') ? "bg-sidebar-accent text-sidebar-accent-foreground font-semibold" : "text-sidebar-foreground"
           )}
         >
           <Building className="h-5 w-5 mr-3" />
           <span className="flex-1 text-left">Empresas</span>
-          {isOpen ? <ChevronDown className="h-4 w-4 text-blue-200" /> : <ChevronRight className="h-4 w-4 text-blue-200" />}
+          {isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
         </Button>
       </CollapsibleTrigger>
-      <CollapsibleContent className="ml-6 space-y-1 mt-1 border-l border-white/10 pl-2">
+      <CollapsibleContent className="ml-6 space-y-1 mt-1 border-l border-sidebar-border/50 pl-2">
         {hasPermission(Permission.COMPANY_CREATE, orgId) && (
           <SubNavLinkItem href="/companies" icon={Plus} title="Registrar Empresas" />
         )}
@@ -300,10 +306,10 @@ function NavLinkItem({
     <Link
       href={href}
       className={cn(
-        "flex items-center space-x-3 rounded-full px-4 py-2 text-sm font-medium transition-all duration-200",
+        "flex items-center space-x-3 rounded-full px-4 py-2 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sidebar-ring",
         isActive
-          ? "bg-white/20 text-white font-semibold shadow-inner"
-          : "text-blue-100 hover:bg-white/10 hover:text-white"
+          ? "bg-sidebar-accent text-sidebar-accent-foreground font-semibold"
+          : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
       )}
     >
       <Icon className="h-5 w-5" />
@@ -323,12 +329,15 @@ function SubNavLinkItem({
   title: string;
   isActive?: boolean;
 }>) {
+  const pathname = usePathname()
+  const active = isActive ?? pathname === href
   return (
     <Link
       href={href}
+      aria-current={active ? 'page' : undefined}
       className={cn(
-        "flex items-center space-x-3 rounded-full px-4 py-2 text-sm font-medium hover:bg-white/10 hover:text-white",
-        isActive ? "bg-white/10 text-white" : "text-blue-200"
+        "flex items-center space-x-3 rounded-full px-4 py-2 text-sm font-medium hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sidebar-ring",
+        active ? "bg-sidebar-accent text-sidebar-accent-foreground font-semibold" : "text-sidebar-foreground"
       )}
     >
       {Icon && <Icon className="h-4 w-4" />}
@@ -376,39 +385,39 @@ function MainNavigation({ moduleFlags, orgId }: Readonly<{ moduleFlags: FiscalEn
 
   return (
     <>
-      <StatefulNavCollapsible title="Ingresos" icon={FileText} show={perms.showEmission}>
+      <StatefulNavCollapsible title="Ingresos" icon={FileText} show={perms.showEmission} activePaths={['/dashboard_fiscal']}>
         <SubNavLinkItem href="/dashboard_fiscal" icon={BarChart3} title="Tablero de ingresos" />
         <SubNavLinkItem href="/dashboard_fiscal/workpaper" icon={Table} title="Reporte de ingresos" />
         <SubNavLinkItem href="/dashboard_fiscal/ingresos-parciales" icon={Receipt} title="Ingresos Cobrados / No Cobrados" />
         <SubNavLinkItem href="/dashboard_fiscal/cancelaciones" icon={XCircle} title="Cancelaciones" />
       </StatefulNavCollapsible>
 
-      <StatefulNavCollapsible title="Egresos" icon={Inbox} show={perms.showReception}>
+      <StatefulNavCollapsible title="Egresos" icon={Inbox} show={perms.showReception} activePaths={['/dashboard_recibidos']}>
         <SubNavLinkItem href="/dashboard_recibidos" icon={BarChart3} title="Tablero de Egresos" />
         <SubNavLinkItem href="/dashboard_recibidos/workpaper" icon={Table} title="Reporte de Egresos" />
       </StatefulNavCollapsible>
 
-      <StatefulNavCollapsible title="Nómina" icon={Receipt} show={perms.showPayroll}>
+      <StatefulNavCollapsible title="Nómina" icon={Receipt} show={perms.showPayroll} activePaths={['/dashboard/rh', '/dashboard/nomina', '/dashboard/direccion']}>
         <SubNavLinkItem href="/dashboard/rh" icon={BarChart3} title="Tablero Recursos Humanos" isActive={pathname === '/dashboard/rh' || pathname.startsWith('/dashboard/rh/')} />
         <SubNavLinkItem href="/dashboard/nomina/workpaper" icon={Table} title="Reporte de Nómina" />
         <SubNavLinkItem href="/dashboard/nomina/fiscal" icon={Landmark} title="Tablero Contabilidad y Fiscal" isActive={pathname === '/dashboard/nomina/fiscal' || pathname.startsWith('/dashboard/nomina/fiscal/')} />
         <SubNavLinkItem href="/dashboard/direccion" icon={Building2} title="Tablero RH Directivo" isActive={pathname === '/dashboard/direccion' || pathname.startsWith('/dashboard/direccion/')} />
       </StatefulNavCollapsible>
 
-      <StatefulNavCollapsible title="Proveedor" icon={Building2} show={perms.showProvider}>
+      <StatefulNavCollapsible title="Proveedor" icon={Building2} show={perms.showProvider} activePaths={['/provider']}>
         <SubNavLinkItem href="/provider/cfdis-report" icon={FileText} title="Reporte CFDI´s" />
       </StatefulNavCollapsible>
 
       <MassDownloadsNavGroup show={perms.showMassDownloads} />
 
       {perms.canShowEmissionFeature && (
-        <Link href="/dashboard/import-monitor" className={cn(buttonVariants({ variant: "ghost" }), "w-full justify-start px-3 h-auto py-2", pathname === '/dashboard/import-monitor' ? "bg-accent text-accent-foreground" : "")}>
+        <Link href="/dashboard/import-monitor" className={cn(buttonVariants({ variant: "ghost" }), "w-full justify-start px-3 h-auto py-2 text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground", pathname === '/dashboard/import-monitor' ? "bg-sidebar-accent text-sidebar-accent-foreground" : "")}>
           <Activity className="h-5 w-5 mr-3 shrink-0" />
           <span className="whitespace-normal text-left leading-tight">Monitor de integridad y timbrado de CFDI´s</span>
         </Link>
       )}
 
-      <StatefulNavCollapsible title="Monitor" icon={CloudDownload} show={perms.showSatPortal}>
+      <StatefulNavCollapsible title="Monitor" icon={CloudDownload} show={perms.showSatPortal} activePaths={['/sat_cfdis']}>
         <SubNavLinkItem href="/sat_cfdis" icon={CloudDownload} title="Dashboard" />
       </StatefulNavCollapsible>
 
@@ -445,13 +454,13 @@ function AdminNavigation({ orgId }: Readonly<{ orgId?: string }>) {
   return (
     <Collapsible open={adminOpen} onOpenChange={setAdminOpen}>
       <CollapsibleTrigger asChild>
-        <Button variant="ghost" className="w-full justify-start px-4 py-2 rounded-full hover:bg-white/10 hover:text-white transition-all duration-200">
+        <Button variant="ghost" className="w-full justify-start px-4 py-2 rounded-full hover:bg-sidebar-accent hover:text-sidebar-accent-foreground transition-colors focus-visible:ring-2 focus-visible:ring-sidebar-ring">
           <Shield className="h-5 w-5 mr-3" />
-          <span className="flex-1 text-left text-sm font-medium text-blue-100">Administración de la Organización</span>
-          {adminOpen ? <ChevronDown className="h-4 w-4 text-blue-200" /> : <ChevronRight className="h-4 w-4 text-blue-200" />}
+          <span className="flex-1 text-left text-sm font-medium">Administración de la Organización</span>
+          {adminOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
         </Button>
       </CollapsibleTrigger>
-      <CollapsibleContent className="ml-6 space-y-1 mt-1 border-l border-white/10 pl-2">
+      <CollapsibleContent className="ml-6 space-y-1 mt-1 border-l border-sidebar-border/50 pl-2">
         {hasPermission(Permission.ADMIN_DASHBOARD, orgId) && (
           <SubNavLinkItem href="/admin/dashboard" icon={BarChart3} title="Panel de Control" isActive={pathname?.startsWith('/admin/dashboard')} />
         )}
@@ -492,36 +501,36 @@ function CompanySwitcher({
   onSelect: (entity: FiscalEntity) => void;
 }>) {
   return (
-    <div className="p-4 border-b border-white/10">
+    <div className="p-4 border-b border-sidebar-border/50">
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" className="w-full justify-between rounded-full border border-white/20 bg-white/5 hover:bg-white/10 hover:border-white/30 h-auto py-2 text-white">
+          <Button variant="ghost" className="w-full justify-between rounded-lg border border-sidebar-border bg-sidebar-accent/50 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground h-auto py-2 text-sidebar-foreground">
             <div className="flex items-center space-x-2 text-left min-w-0">
-              <Building2 className="h-4 w-4 text-secondary" />
+              <Building2 className="h-4 w-4 text-sidebar-primary" />
               <div className="min-w-0">
                 {selectedEntity ? (
                   <>
                     <div className="flex items-center gap-2">
-                      <p className="text-xs font-medium truncate text-white">{selectedEntity.rfc}</p>
+                      <p className="text-xs font-medium truncate">{selectedEntity.rfc}</p>
                       {selectedEntity.role && (
                         <Badge className="text-[10px] bg-secondary text-secondary-foreground hover:bg-secondary/80 rounded-full px-2" variant="secondary">
                           {formatRoleLabelShort(selectedEntity)}
                         </Badge>
                       )}
                     </div>
-                    <p className="text-xs text-blue-200 truncate">
+                    <p className="text-xs text-sidebar-foreground/80 truncate">
                       {selectedEntity.businessName}
                     </p>
                   </>
                 ) : (
                   <>
-                    <p className="text-xs font-medium text-white">Sin empresas</p>
-                    <p className="text-xs text-blue-200 truncate">Registra tu primera empresa</p>
+                    <p className="text-xs font-medium">Sin empresas</p>
+                    <p className="text-xs text-sidebar-foreground/80 truncate">Registra tu primera empresa</p>
                   </>
                 )}
               </div>
             </div>
-            <ChevronDown className="h-4 w-4 text-blue-200" />
+            <ChevronDown className="h-4 w-4" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-80">
@@ -537,7 +546,7 @@ function CompanySwitcher({
                     <Building2 className="h-4 w-4" />
                     <div className="min-w-0">
                       <p className="text-sm font-medium truncate">{entity.rfc}</p>
-                      <p className="text-xs text-gray-500 truncate">{entity.businessName}</p>
+                      <p className="text-xs text-muted-foreground truncate">{entity.businessName}</p>
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
@@ -562,8 +571,8 @@ function CompanySwitcher({
               </div>
             </>
           ) : (
-            <div className="p-4 text-center text-sm text-gray-500">
-              <Building2 className="h-8 w-8 mx-auto mb-2 text-gray-300" />
+            <div className="p-4 text-center text-sm text-muted-foreground">
+              <Building2 className="h-8 w-8 mx-auto mb-2 text-muted-foreground" />
               <p>No hay empresas registradas</p>
               <p className="text-xs mt-1">Registra tu primera empresa para comenzar</p>
             </div>
@@ -577,30 +586,30 @@ function CompanySwitcher({
 function SidebarSkeleton({ isOpen }: Readonly<{ isOpen: boolean }>) {
   return (
     <div className={cn(
-      "fixed inset-y-0 left-0 z-50 bg-white shadow-lg transform transition-all duration-300 ease-in-out lg:relative",
+      "fixed inset-y-0 left-0 z-50 bg-sidebar shadow-sm transform transition-all duration-300 ease-in-out lg:relative",
       isOpen ? "translate-x-0 lg:w-80" : "-translate-x-full lg:w-0"
     )}>
       <div className="flex h-full flex-col">
         <div className="flex items-center justify-between p-4 border-b">
           <div className="flex items-center space-x-3">
-            <div className="h-8 w-8 bg-gray-200 rounded-lg animate-pulse" />
+            <div className="h-8 w-8 bg-sidebar-accent rounded-lg animate-pulse" />
             <div>
-              <div className="h-4 w-24 bg-gray-200 rounded animate-pulse mb-1" />
-              <div className="h-3 w-16 bg-gray-200 rounded animate-pulse" />
+              <div className="h-4 w-24 bg-sidebar-accent rounded animate-pulse mb-1" />
+              <div className="h-3 w-16 bg-sidebar-accent rounded animate-pulse" />
             </div>
           </div>
         </div>
         <div className="flex-1 p-4 space-y-2">
           {[1, 2, 3, 4].map((i) => (
-            <div key={i} className="h-10 bg-gray-200 rounded-lg animate-pulse" />
+            <div key={i} className="h-10 bg-sidebar-accent rounded-lg animate-pulse" />
           ))}
         </div>
         <div className="border-t p-4">
           <div className="flex items-center space-x-3">
-            <div className="h-8 w-8 bg-gray-200 rounded-full animate-pulse" />
+            <div className="h-8 w-8 bg-sidebar-accent rounded-full animate-pulse" />
             <div className="flex-1">
-              <div className="h-4 w-20 bg-gray-200 rounded animate-pulse mb-1" />
-              <div className="h-3 w-16 bg-gray-200 rounded animate-pulse" />
+              <div className="h-4 w-20 bg-sidebar-accent rounded animate-pulse mb-1" />
+              <div className="h-3 w-16 bg-sidebar-accent rounded animate-pulse" />
             </div>
           </div>
         </div>
@@ -611,15 +620,15 @@ function SidebarSkeleton({ isOpen }: Readonly<{ isOpen: boolean }>) {
 
 function SidebarHeader({ onToggle }: Readonly<{ onToggle: () => void }>) {
   return (
-    <div className="h-16 flex items-center justify-between px-4 border-b border-white/10 shrink-0">
+    <div className="h-16 flex items-center justify-between px-4 border-b border-sidebar-border/50 shrink-0">
       <div className="flex items-center space-x-3 min-w-0">
         <div className="flex items-center justify-center">
             <div className="flex items-start">
-              <span className="text-lg font-heading font-bold text-white">CFDI Task Manager</span>
+              <span className="text-lg font-heading font-bold text-sidebar-foreground">CFDI Task Manager</span>
               <div className="flex ml-1 mt-1.5 space-x-0.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-secondary"></span>
-                <span className="w-1.5 h-1.5 rounded-full bg-secondary mt-1"></span>
-                <span className="w-1.5 h-1.5 rounded-full bg-secondary"></span>
+                <span className="w-1.5 h-1.5 rounded-full bg-sidebar-primary"></span>
+                <span className="w-1.5 h-1.5 rounded-full bg-sidebar-primary mt-1"></span>
+                <span className="w-1.5 h-1.5 rounded-full bg-sidebar-primary"></span>
               </div>
             </div>
         </div>
@@ -627,7 +636,8 @@ function SidebarHeader({ onToggle }: Readonly<{ onToggle: () => void }>) {
       <Button
         variant="ghost"
         size="icon"
-        className="h-8 w-8 rounded-full text-white/70 hover:text-white hover:bg-white/10"
+        aria-label="Cerrar menú"
+        className="h-8 w-8 rounded-full text-sidebar-foreground hover:text-sidebar-accent-foreground hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring"
         onClick={onToggle}
       >
         <ChevronLeft className="h-4 w-4" />
@@ -654,19 +664,19 @@ function UserProfile({ session, avatarUrl }: Readonly<{ session: Session | null;
   }
 
   return (
-    <div className="border-t border-white/10 p-4">
+    <div className="border-t border-sidebar-border/50 p-4">
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" className="w-full justify-start px-3 py-2 h-auto rounded-full hover:bg-white/10">
-            <Avatar className="h-8 w-8 mr-3 border border-white/20">
+          <Button variant="ghost" className="w-full justify-start px-3 py-2 h-auto rounded-lg text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground">
+            <Avatar className="h-8 w-8 mr-3 border border-sidebar-border">
               <AvatarImage src={resolvedAvatarUrl} alt={session?.user?.name || "User"} />
-              <AvatarFallback className="bg-white/10 text-white">{session?.user?.name?.split(' ').map((n: string) => n[0]).join('') || 'U'}</AvatarFallback>
+              <AvatarFallback className="bg-sidebar-accent text-sidebar-accent-foreground">{session?.user?.name?.split(' ').map((n: string) => n[0]).join('') || 'U'}</AvatarFallback>
             </Avatar>
             <div className="flex-1 text-left min-w-0">
-              <p className="text-sm font-medium truncate text-white">{session?.user?.name || 'Usuario'}</p>
-              <p className="text-xs text-blue-200 truncate">{session?.user?.email || 'Administrador'}</p>
+              <p className="text-sm font-medium truncate">{session?.user?.name || 'Usuario'}</p>
+              <p className="text-xs text-sidebar-foreground/80 truncate">{session?.user?.email || 'Administrador'}</p>
             </div>
-            <ChevronDown className="h-4 w-4 text-blue-200" />
+            <ChevronDown className="h-4 w-4" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-56">
@@ -677,7 +687,7 @@ function UserProfile({ session, avatarUrl }: Readonly<{ session: Session | null;
             </Link>
           </DropdownMenuItem>
           <div className="border-t">
-            <DropdownMenuItem className="text-red-600" onClick={handleLogout}>
+            <DropdownMenuItem className="text-destructive" onClick={handleLogout}>
               <LogOut className="h-4 w-4 mr-2" />
               Cerrar Sesión
             </DropdownMenuItem>
@@ -819,9 +829,25 @@ function useSidebarState(session: Session | null, tenantState: TenantState | nul
   }
 }
 
-export function Sidebar({ isOpen, onToggle }: Readonly<SidebarProps>) {
+export function Sidebar({ isOpen, onToggle, sidebarRef }: Readonly<SidebarProps>) {
   const { data: session } = useSession()
   const { canAccessOperationalFeatures, tenantState } = useTenant()
+
+  const keepMobileFocusInside = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Tab' || !isOpen || window.matchMedia('(min-width: 1024px)').matches) return
+    const focusable = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]):not([tabindex="-1"]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    )).filter(element => element.getClientRects().length > 0)
+    const first = focusable.at(0)
+    const last = focusable.at(-1)
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault()
+      last?.focus()
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault()
+      first?.focus()
+    }
+  }
   
   const {
     fiscalEntities,
@@ -845,16 +871,18 @@ export function Sidebar({ isOpen, onToggle }: Readonly<SidebarProps>) {
       {isOpen && (
         <button 
           type="button"
-          className="fixed inset-0 bg-gray-600 bg-opacity-75 z-40 lg:hidden w-full h-full cursor-default border-none outline-none"
+          className="fixed inset-0 bg-foreground/60 z-40 lg:hidden w-full h-full cursor-default border-none outline-none"
           onClick={onToggle}
           aria-label="Cerrar menú"
+          aria-hidden="true"
+          tabIndex={-1}
         />
       )}
 
       <div className={cn(
-        "fixed inset-y-0 left-0 z-50 bg-gradient-to-b from-primary to-[#0f172a] text-primary-foreground border-r border-primary/20 transform transition-all duration-300 ease-in-out lg:relative flex flex-col overflow-hidden",
+        "fixed inset-y-0 left-0 z-50 bg-sidebar text-sidebar-foreground border-r border-sidebar-border/50 transform transition-all duration-300 ease-in-out lg:relative flex flex-col overflow-hidden",
         isOpen ? "translate-x-0 lg:w-80" : "-translate-x-full lg:w-0"
-      )}>
+      )} ref={sidebarRef} inert={!isOpen} aria-hidden={!isOpen} onKeyDown={keepMobileFocusInside}>
         <SidebarHeader onToggle={onToggle} />
 
         <CompanySwitcher 

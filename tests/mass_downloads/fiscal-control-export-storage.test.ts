@@ -49,4 +49,26 @@ describe('fiscal control export storage', () => {
       'Invalid fiscal export job id',
     )
   })
+
+  it('requires an absolute export directory', async () => {
+    process.env.FISCAL_CONTROL_EXPORTS_DIR = 'relative-exports'
+
+    await expect(readDecryptedFiscalExport('export_123')).rejects.toThrow(
+      'FISCAL_CONTROL_EXPORTS_DIR must be an absolute path',
+    )
+  })
+
+  it('writes and reads exports when the absolute directory ends in a separator', async () => {
+    process.env.FISCAL_CONTROL_EXPORTS_DIR = `${exportsDirectory}${path.sep}`
+    async function* content(): AsyncIterable<string> {
+      yield 'UUID\nexample\n'
+    }
+
+    const artifact = await writeEncryptedFiscalExport('export_456', content())
+
+    expect(artifact.filePath).toBe(path.join(exportsDirectory, 'export_456.csv.enc'))
+    await expect(readDecryptedFiscalExport('export_456')).resolves.toEqual(
+      Buffer.from('UUID\nexample\n'),
+    )
+  })
 })

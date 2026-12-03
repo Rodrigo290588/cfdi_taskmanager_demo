@@ -11,19 +11,18 @@ import { useTheme } from "next-themes"
 import { Toaster as Sonner, type ToasterProps } from "sonner"
 
 const Toaster = ({ ...props }: ToasterProps) => {
-  const { theme = "system" } = useTheme()
+  const { resolvedTheme } = useTheme()
 
   return (
     <Sonner
-      theme={theme as ToasterProps["theme"]}
+      theme={(resolvedTheme ?? "system") as ToasterProps["theme"]}
       className="toaster group"
       position="bottom-right"
       closeButton
       richColors
       toastOptions={{
         classNames: {
-          toast: "font-semibold text-gray-900",
-          description: "text-gray-800",
+          toast: "font-semibold",
           title: "font-semibold",
         },
       }}
@@ -36,8 +35,8 @@ const Toaster = ({ ...props }: ToasterProps) => {
       }}
       style={
         {
-          "--normal-bg": "#ffffff",
-          "--normal-text": "#111827",
+          "--normal-bg": "var(--popover)",
+          "--normal-text": "var(--popover-foreground)",
           "--normal-border": "var(--border)",
           "--border-radius": "var(--radius)",
         } as React.CSSProperties

@@ -248,6 +248,10 @@ const METADATA_TYPE_VISUALS: Record<
   },
 }
 
+function formatStatusLegend(value: string) {
+  return <span className="text-card-foreground">{value}</span>
+}
+
 function MetadataTypeDirection({
   label,
   counts,
@@ -258,7 +262,7 @@ function MetadataTypeDirection({
   const visual = METADATA_TYPE_VISUALS[label]
 
   return (
-    <div className={`rounded-lg border px-3 py-2 ${visual.containerClass}`}>
+    <div className={`rounded-xl border px-3 py-2 ${visual.containerClass}`}>
       <p className={`text-center text-sm font-semibold ${visual.titleClass}`}>{label}</p>
       <div className="mt-2 grid grid-cols-2 divide-x divide-foreground/10 text-center">
         <div>
@@ -919,7 +923,7 @@ export default function MassDownloadsFiscalControlPage() { // NOSONAR S3776: Com
         <div className="flex-1 space-y-4 p-4 md:p-6 pt-6">
           <Card>
             <CardHeader>
-              <CardTitle>Selecciona una empresa</CardTitle>
+              <CardTitle className="font-heading">Selecciona una empresa</CardTitle>
             </CardHeader>
             <CardContent>
               <p className="text-sm text-muted-foreground">
@@ -976,9 +980,9 @@ export default function MassDownloadsFiscalControlPage() { // NOSONAR S3776: Com
   return (
     <ProtectedRoute>
       <div className="flex-1 space-y-6 p-4 md:p-6 pt-6">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between border-b border-border/50 pb-4">
           <div>
-            <h1 className="text-2xl md:text-3xl font-bold tracking-tight">Panel de Control Fiscal CFDI</h1>
+            <h1 className="font-heading text-2xl md:text-3xl font-bold tracking-tight">Panel de Control Fiscal CFDI</h1>
             {selectedCompany && (
               <p className="text-sm text-muted-foreground">
                 {selectedCompany.rfc} • {selectedCompany.businessName}
@@ -988,8 +992,8 @@ export default function MassDownloadsFiscalControlPage() { // NOSONAR S3776: Com
         </div>
 
         <Card>
-          <CardHeader>
-            <CardTitle>Sistema de filtros avanzados</CardTitle>
+          <CardHeader className="border-b border-border/50">
+            <CardTitle className="font-heading">Sistema de filtros avanzados</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="grid gap-4 md:grid-cols-4 lg:grid-cols-5">
@@ -1169,21 +1173,22 @@ export default function MassDownloadsFiscalControlPage() { // NOSONAR S3776: Com
               <div className="flex flex-col md:flex-row items-center justify-around h-[300px]">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={statusComparisonData} margin={{ top: 20, right: 20, left: 0, bottom: 5 }}>
-                    <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis dataKey="status" />
-                    <YAxis allowDecimals={false} />
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" strokeOpacity={0.35} />
+                    <XAxis dataKey="status" tick={{ fill: "var(--muted-foreground)" }} />
+                    <YAxis allowDecimals={false} tick={{ fill: "var(--muted-foreground)" }} />
                     <Tooltip
+                      contentStyle={{ backgroundColor: "var(--popover)", borderColor: "var(--border)", color: "var(--popover-foreground)", borderRadius: "var(--radius)" }}
                       formatter={(value, name) => [
                         Number(value).toLocaleString('es-MX'),
                         name === 'Metadatos SAT' ? 'Metadatos descargados' : 'XML descargados',
                       ]}
                     />
-                    <Legend />
+                    <Legend formatter={formatStatusLegend} />
                     <Bar dataKey="metadatos" name="Metadatos SAT" fill="#2563eb" radius={[4, 4, 0, 0]} />
                     <Bar dataKey="xml" name="XML descargados" fill="#16a34a" radius={[4, 4, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
-                <div className="flex flex-col items-center justify-center space-y-2 p-4 border rounded-lg shadow-sm bg-muted/50">
+                <div className="flex flex-col items-center justify-center space-y-2 rounded-xl border border-border/50 bg-muted/50 p-4">
                   <span className="text-sm font-medium text-muted-foreground">Monto Cancelado</span>
                   <span className="text-2xl font-bold text-red-600">
                     {formatCurrency(data?.cancelationStats?.totalCanceladoAmount || 0)}
@@ -1246,19 +1251,20 @@ export default function MassDownloadsFiscalControlPage() { // NOSONAR S3776: Com
                       bottom: 5,
                     }}
                   >
-                    <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis dataKey="label" />
-                    <YAxis tickFormatter={(value) => `$${(value / 1000).toFixed(0)}k`} />
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" strokeOpacity={0.35} />
+                    <XAxis dataKey="label" tick={{ fill: "var(--muted-foreground)" }} />
+                    <YAxis tick={{ fill: "var(--muted-foreground)" }} tickFormatter={(value) => `$${(value / 1000).toFixed(0)}k`} />
                     <Tooltip
+                      contentStyle={{ backgroundColor: "var(--popover)", borderColor: "var(--border)", color: "var(--popover-foreground)", borderRadius: "var(--radius)" }}
                       formatter={(value) => formatCurrency(Number(value))}
                       labelFormatter={(label) => `Mes: ${label}`}
                     />
                     <Legend />
-                    <Bar dataKey="ingreso" name="Ingresos" stackId="a" fill="#2b6cb0" />
-                    <Bar dataKey="egreso" name="Egresos" stackId="a" fill="#e53e3e" />
-                    <Bar dataKey="traslado" name="Traslados" stackId="a" fill="#dd6b20" />
-                    <Bar dataKey="nomina" name="Nómina" stackId="a" fill="#3182ce" />
-                    <Bar dataKey="pago" name="Pagos" stackId="a" fill="#38a169" />
+                    <Bar dataKey="ingreso" name="Ingresos" stackId="a" fill="var(--cfdi-ingreso)" />
+                    <Bar dataKey="egreso" name="Egresos" stackId="a" fill="var(--cfdi-egreso)" />
+                    <Bar dataKey="traslado" name="Traslados" stackId="a" fill="var(--cfdi-traslado)" />
+                    <Bar dataKey="nomina" name="Nómina" stackId="a" fill="var(--cfdi-nomina)" />
+                    <Bar dataKey="pago" name="Pagos" stackId="a" fill="var(--cfdi-pago)" />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -1267,8 +1273,8 @@ export default function MassDownloadsFiscalControlPage() { // NOSONAR S3776: Com
         </div>
 
         <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-4">
-            <CardTitle>Detalle de registros</CardTitle>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 border-b border-border/50 pb-4">
+            <CardTitle className="font-heading">Detalle de registros</CardTitle>
             <div className="flex items-center gap-2">
               <div className="text-sm text-muted-foreground mr-4">
                 {recordCounter}
@@ -1290,7 +1296,7 @@ export default function MassDownloadsFiscalControlPage() { // NOSONAR S3776: Com
           </CardHeader>
           <CardContent className="p-0">
             {showColumnPanel && (
-              <div className="m-4 border rounded-md p-3 bg-muted/20">
+              <div className="m-4 rounded-xl border border-border/50 bg-muted/30 p-3">
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-sm font-medium">Columnas visibles</span>
                   <div className="flex items-center gap-2">
@@ -1368,7 +1374,7 @@ export default function MassDownloadsFiscalControlPage() { // NOSONAR S3776: Com
                                       setVisibleCols(next)
                                       persistVisibleColumns(Array.from(next))
                                     }}
-                                    className="rounded border-gray-300 text-primary focus:ring-primary h-4 w-4"
+                                    className="h-4 w-4 rounded border-input accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                                   />
                                   {col.label}
                                 </label>
@@ -1381,9 +1387,9 @@ export default function MassDownloadsFiscalControlPage() { // NOSONAR S3776: Com
                 </div>
               </div>
             )}
-            <div className="border rounded-md mt-4 overflow-x-auto">
+            <div className="mt-4 overflow-x-auto rounded-lg border border-border/50">
               <Table>
-                <TableHeader>
+                <TableHeader className="bg-muted/60">
                   <TableRow>
                     {columnOrder.map((key) => {
                       const col = columnDefs.find(c => c.key === key)
