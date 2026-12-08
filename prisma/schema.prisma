@@ -177,6 +177,10 @@ model Member {
   approvedAt                    DateTime?              @db.Timestamp(6)
   invitationTokenHash           String?                @map("invitation_token_hash")
   invitationExpiresAt           DateTime?              @db.Timestamp(6)
+  activationMode                ActivationMode         @default(EMAIL) @map("activation_mode")
+  activationCodeHash            String?                @map("activation_code_hash")
+  activationCodeExpiresAt       DateTime?              @map("activation_code_expires_at") @db.Timestamp(6)
+  activationCodeAttempts        Int                    @default(0) @map("activation_code_attempts")
   organization                  Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   user                          User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
   customRole                    CustomRole?            @relation(fields: [customRoleId], references: [id], onDelete: SetNull)
@@ -198,6 +202,7 @@ model Member {
 
   @@unique([userId, organizationId])
   @@index([invitationTokenHash])
+  @@index([activationCodeHash])
   @@index([status])
   @@index([organizationId, providerRfc])
   @@index([providerUploadBlockedBySystem])
@@ -1102,6 +1107,11 @@ enum MemberRole {
   ADMIN
   AUDITOR
   VIEWER
+}
+
+enum ActivationMode {
+  EMAIL
+  MANUAL_CODE
 }
 
 enum SystemRole {

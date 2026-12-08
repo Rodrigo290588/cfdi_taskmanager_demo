@@ -9,6 +9,9 @@ export interface User {
     organizationId: string
     role: MemberRole
     status?: string
+    canManageOrg?: boolean
+    canManageUsers?: boolean
+    canManageRoles?: boolean
   }>
 }
 
@@ -26,6 +29,7 @@ export enum Permission {
   USER_READ = 'user:read',
   USER_UPDATE = 'user:update',
   USER_DELETE = 'user:delete',
+  USER_MANUAL_ACTIVATION = 'user:manual_activation',
   
   // Organization permissions
   ORG_CREATE = 'org:create',
@@ -104,6 +108,7 @@ export const SYSTEM_ROLE_PERMISSIONS: Record<SystemRole, Permission[]> = {
     Permission.USER_READ,
     Permission.USER_UPDATE,
     Permission.USER_DELETE,
+    Permission.USER_MANUAL_ACTIVATION,
     Permission.ORG_CREATE,
     Permission.ORG_READ,
     Permission.ORG_UPDATE,
@@ -156,6 +161,7 @@ export const SYSTEM_ROLE_PERMISSIONS: Record<SystemRole, Permission[]> = {
     Permission.USER_CREATE,
     Permission.USER_READ,
     Permission.USER_UPDATE,
+    Permission.USER_MANUAL_ACTIVATION,
     Permission.ORG_CREATE,
     Permission.ORG_READ,
     Permission.ORG_UPDATE,
@@ -263,6 +269,7 @@ export const ORGANIZATION_ROLE_PERMISSIONS: Record<MemberRole, Permission[]> = {
     Permission.USER_READ,
     Permission.USER_UPDATE,
     Permission.USER_DELETE,
+    Permission.USER_MANUAL_ACTIVATION,
     Permission.ORG_READ,
     Permission.ORG_UPDATE,
     Permission.INVOICE_CREATE,
@@ -355,7 +362,35 @@ export function hasPermission(
     const membership = user.memberships.find(m => m.organizationId === organizationId)
     if (membership) {
       const orgPermissions = ORGANIZATION_ROLE_PERMISSIONS[membership.role] || []
-      return orgPermissions.includes(permission)
+      if (orgPermissions.includes(permission)) {
+        return true
+      }
+
+      if (
+        membership.canManageUsers === true &&
+        (
+          permission === Permission.ADMIN_USERS ||
+          permission === Permission.USER_CREATE ||
+          permission === Permission.USER_READ ||
+          permission === Permission.USER_UPDATE
+        )
+      ) {
+        return true
+      }
+
+      if (
+        permission === Permission.ADMIN_ORGANIZATIONS &&
+        (membership.canManageRoles === true || membership.canManageOrg === true)
+      ) {
+        return true
+      }
+
+      if (
+        permission === Permission.ADMIN_DASHBOARD &&
+        (membership.canManageOrg === true || membership.canManageUsers === true || membership.canManageRoles === true)
+      ) {
+        return true
+      }
     }
   }
 

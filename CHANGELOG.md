@@ -2,6 +2,48 @@
 
 Este archivo documenta los cambios versionados relevantes de la aplicacion.
 
+## v1.22.0 - 2026-12-08
+
+### Resumen
+- **Alta de usuarios sin correo (código de activación manual)**: Se agregó el modo `MANUAL_CODE` en `/admin/users` para aprovisionar usuarios sin tráfico SMTP mediante códigos efímeros de un solo uso (`XXXX-XXXX-XXXX-XXXX`, 30 min, HMAC-SHA256 ligado a miembro y correo, máximo 5 intentos fallidos), reutilizando `/auth/complete-registration` para preservar no repudio y manteniendo intacto el flujo clásico por correo (`POST /api/admin/users/invite` y `[SAST-FIX #6]`).
+- **Regeneración y activación pública**: Se añadieron los endpoints `POST /api/admin/users/manual-activation`, `POST /api/admin/users/manual-activation/[id]/regenerate` y `POST /api/auth/activate` (con protección CSRF estricta, rate limiting dual, anti-enumeración y aislamiento multi-tenant), la pantalla pública `/auth/activate` y el acceso desde `/auth/signin`.
+- **RBAC granular, auditoría y hardening SMTP**: Se registró `Permission.USER_MANUAL_ACTIVATION` y el switch `orgUsersManualActivation` en `/admin/roles`, se redactaron códigos/hashes en `AuditLog` y se bloqueó el fallback automático a Ethereal Email en producción.
+- **Acceso administrativo por organización y parsing defensivo**: Se alineó el guardia de `/admin/*` en `proxy.ts`, `auth.ts`, `auth-middleware.ts`, `permissions.ts` y rutas administrativas (`/api/admin/users`, `/api/admin/users/invite`, `/api/admin/roles`) para reconocer tanto rol `ADMIN` de organización como roles personalizados con `orgUsers`, y se agregó validación `content-type: application/json` en el frontend de `/admin/users`.
+- **Pruebas y documentación**: Se añadieron suites unitarias y SAST (`manual-activation-code.unit.test.ts` y `manual-activation.test.ts`), se alineó la suite `tests/auth` (`7/7` suites, `52/52` pruebas en verde) y se documentó la especificación y guía de pruebas aprobada en `.trae/specs/alta-usuarios-codigo-activacion-manual/`.
+
+### Archivos Afectados Relevantes
+- `prisma/schema.prisma`
+- `prisma/migrations/20261204000000_add_member_manual_activation_fields/migration.sql`
+- `src/types/next-auth.d.ts`
+- `src/lib/auth.ts`
+- `src/auth-middleware.ts`
+- `src/lib/manual-activation-code.ts`
+- `src/lib/invite-session-cookie.ts`
+- `src/lib/user-invitation-service.ts`
+- `src/lib/permissions.ts`
+- `src/lib/admin-roles.ts`
+- `src/lib/audit.ts`
+- `src/lib/rate-limit.ts`
+- `src/lib/mail.ts`
+- `src/proxy.ts`
+- `src/app/api/admin/users/route.ts`
+- `src/app/api/admin/roles/route.ts`
+- `src/app/api/admin/users/manual-activation/route.ts`
+- `src/app/api/admin/users/manual-activation/[id]/regenerate/route.ts`
+- `src/app/api/admin/users/invite/route.ts`
+- `src/app/api/auth/activate/route.ts`
+- `src/components/admin/manual-activation-code-dialog.tsx`
+- `src/components/admin/user-invitation-form.tsx`
+- `src/app/admin/users/page.tsx`
+- `src/app/admin/roles/page.tsx`
+- `src/app/auth/activate/page.tsx`
+- `src/components/auth/signin-form.tsx`
+- `tests/unit/lib/manual-activation-code.unit.test.ts`
+- `tests/auth/manual-activation.test.ts`
+- `tests/auth/auth-003-006-007-011-invite-idor.test.ts`
+- `tests/auth/auth-009-zod-strict.test.ts`
+- `.trae/specs/alta-usuarios-codigo-activacion-manual/`
+
 ## v1.21.9 - 2026-11-26
 
 ### Resumen

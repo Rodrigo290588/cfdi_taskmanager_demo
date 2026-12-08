@@ -3,6 +3,8 @@ import { auth } from '@/lib/auth'
 import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { inviteUserToOrganization } from '@/lib/user-invitation-service'
+import { canMemberManageUsers, canMemberUseManualActivation } from '@/lib/admin-roles'
+import { MANUAL_ACTIVATION_CODE_MAX_ATTEMPTS } from '@/lib/manual-activation-code'
 
 const inviteUserSchema = z.object({
   email: z.string().email('Correo electrónico inválido'),
@@ -35,7 +37,13 @@ export async function POST(request: NextRequest) {
         status: { equals: 'APPROVED' }
       },
       include: {
-        organization: true
+        organization: true,
+        customRole: {
+          select: {
+            canManageOrg: true,
+            granularPermissions: true
+          }
+        }
       }
     })
 
@@ -46,12 +54,21 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // Only organization owner, admin or super admin can invite users
+    // Only organization owner, admin, super admin or authorized custom role can invite users
     const isOwner = membership.organization.ownerId === session.user.id
     const isSuperAdmin = (session.user.systemRole as string) === 'SUPER_ADMIN'
     const isAdmin = membership.role === 'ADMIN'
+    const canManageUsers = await canMemberManageUsers({
+      organizationId: membership.organizationId,
+      systemRole: session.user.systemRole as string | undefined,
+      isOwner,
+      membership: {
+        role: membership.role,
+        customRole: membership.customRole
+      }
+    })
 
-    if (!isOwner && !isSuperAdmin && !isAdmin) {
+    if (!isOwner && !isSuperAdmin && !isAdmin && !canManageUsers) {
       return NextResponse.json(
         { error: 'No tienes permisos para invitar usuarios' },
         { status: 403 }
@@ -124,7 +141,13 @@ export async function GET(request: NextRequest) {
         ...(requestedOrgId ? { organizationId: requestedOrgId } : {})
       },
       include: {
-        organization: true
+        organization: true,
+        customRole: {
+          select: {
+            canManageOrg: true,
+            granularPermissions: true
+          }
+        }
       }
     })
 
@@ -135,12 +158,25 @@ export async function GET(request: NextRequest) {
       )
     }
 
-    // Only organization owner, admin or super admin can view pending invitations
+    // Only organization owner, admin, super admin or authorized custom role can view pending invitations
     const isOwner = membership.organization.ownerId === session.user.id
     const isSuperAdmin = (session.user.systemRole as string) === 'SUPER_ADMIN'
     const isAdmin = membership.role === 'ADMIN'
+    const memberCtx = {
+      organizationId: membership.organizationId,
+      systemRole: session.user.systemRole as string | undefined,
+      isOwner,
+      membership: {
+        role: membership.role,
+        customRole: membership.customRole
+      }
+    }
+    const [canManageUsers, canUseManualActivation] = await Promise.all([
+      canMemberManageUsers(memberCtx),
+      canMemberUseManualActivation(memberCtx)
+    ])
 
-    if (!isOwner && !isSuperAdmin && !isAdmin) {
+    if (!isOwner && !isSuperAdmin && !isAdmin && !canManageUsers && !canUseManualActivation) {
       return NextResponse.json(
         { error: 'No tienes permisos para ver las invitaciones' },
         { status: 403 }
@@ -170,20 +206,36 @@ export async function GET(request: NextRequest) {
       }
     })
 
+    const now = new Date()
+
     return NextResponse.json({
       success: true,
-      invitations: pendingInvitations.map(invitation => ({
-        id: invitation.id,
-        userId: invitation.userId,
-        name: invitation.user.name,
-        email: invitation.user.email,
-        role: invitation.customRole ? invitation.customRole.name : invitation.role,
-        isCustomRole: !!invitation.customRole,
-        status: invitation.status,
-        invitedAt: invitation.createdAt,
-        // We do not return the token here because we only store the hash
-        // invitationToken: invitation.invitationTokenHash
-      }))
+      canUseManualActivation,
+      invitations: pendingInvitations.map(invitation => {
+        const isManual = invitation.activationMode === 'MANUAL_CODE'
+        return {
+          id: invitation.id,
+          userId: invitation.userId,
+          name: invitation.user.name,
+          email: invitation.user.email,
+          role: invitation.customRole ? invitation.customRole.name : invitation.role,
+          isCustomRole: !!invitation.customRole,
+          status: invitation.status,
+          invitedAt: invitation.createdAt,
+          activationMode: invitation.activationMode,
+          activationCodeExpiresAt: isManual && invitation.activationCodeExpiresAt
+            ? invitation.activationCodeExpiresAt.toISOString()
+            : null,
+          activationCodeExpired: isManual && Boolean(
+            invitation.activationCodeExpiresAt && invitation.activationCodeExpiresAt <= now
+          ),
+          activationCodeLocked: isManual && (
+            invitation.activationCodeAttempts >= MANUAL_ACTIVATION_CODE_MAX_ATTEMPTS ||
+            !invitation.activationCodeHash
+          )
+          // We do not return tokens or hashes here
+        }
+      })
     })
 
   } catch (error) {

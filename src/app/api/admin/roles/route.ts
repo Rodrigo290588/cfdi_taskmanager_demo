@@ -8,7 +8,8 @@ import {
   type SystemRoleId,
   getSystemRoleOverrideForOrg,
   saveSystemRoleOverrideForOrg,
-  buildSystemRoleDefaults
+  buildSystemRoleDefaults,
+  canMemberManageUsers
 } from '@/lib/admin-roles'
 
 export async function GET() {
@@ -21,11 +22,32 @@ export async function GET() {
     // [SAST-FIX #5] Exigir status=APPROVED para todas las guardias de roles.
     const member = await prisma.member.findFirst({
       where: { userId: session.user.id, status: 'APPROVED' },
-      include: { organization: true }
+      include: {
+        organization: true,
+        customRole: {
+          select: {
+            canManageOrg: true,
+            granularPermissions: true
+          }
+        }
+      }
     })
 
     const isOwner = member?.organization?.ownerId === session.user.id
-    if (!member || (member.role !== "ADMIN" && !isOwner)) {
+    const isSuperAdmin = (session.user.systemRole as string) === 'SUPER_ADMIN'
+    const canManageUsers = member
+      ? await canMemberManageUsers({
+          organizationId: member.organizationId,
+          systemRole: session.user.systemRole as string | undefined,
+          isOwner,
+          membership: {
+            role: member.role,
+            customRole: member.customRole
+          }
+        })
+      : false
+
+    if (!member || (member.role !== "ADMIN" && !isOwner && !isSuperAdmin && !canManageUsers)) {
       return NextResponse.json({ error: "Acceso denegado" }, { status: 403 })
     }
 

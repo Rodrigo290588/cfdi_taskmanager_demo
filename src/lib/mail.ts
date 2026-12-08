@@ -80,6 +80,9 @@ async function getTransporterFromEnv(): Promise<{ t: nodemailer.Transporter; sen
 }
 
 async function getTransporterFallback(): Promise<{ t: nodemailer.Transporter; sender: string }> {
+  if (process.env.NODE_ENV === 'production' || process.env.DISABLE_ETHEREAL_FALLBACK === 'true') {
+    throw new Error('No existe configuración SMTP autorizada en producción. Configura SMTP o utiliza el alta con código de activación manual.')
+  }
   console.log('No se encontró configuración SMTP. Creando cuenta de prueba en Ethereal Email...')
   if (!testAccount) {
     testAccount = await nodemailer.createTestAccount()

@@ -52,6 +52,7 @@ const DEFAULT_GRANULAR_PERMISSIONS = {
   massPanel: true,
   orgCompanies: false,
   orgUsers: false,
+  orgUsersManualActivation: false,
   orgProfiles: false,
   orgRoles: false,
   orgSettings: false,
@@ -617,6 +618,10 @@ function RolesManagementPage() {
                     <div className="flex items-center justify-between">
                       <Label className="text-sm text-muted-foreground font-normal">Invitar y gestionar usuarios</Label>
                       <Switch size="sm" checked={formData.granularPermissions.orgUsers} onCheckedChange={() => toggleGranularPermission('orgUsers')} disabled={!formData.permissions.canManageOrg} />
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <Label className="text-sm text-muted-foreground font-normal">Alta de usuarios sin correo (código manual)</Label>
+                      <Switch size="sm" checked={formData.granularPermissions.orgUsersManualActivation} onCheckedChange={() => toggleGranularPermission('orgUsersManualActivation')} disabled={!formData.permissions.canManageOrg} />
                     </div>
                     <div className="flex items-center justify-between">
                       <Label className="text-sm text-muted-foreground font-normal">Asignar perfiles y accesos</Label>

@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import * as crypto from 'node:crypto'
-import { SignJWT } from 'jose'
-import { getAuthSecretOrThrow, getPublicHostsAllowlist, getRealClientIp, fingerprint } from '@/lib/security'
+import { getPublicHostsAllowlist, getRealClientIp, fingerprint } from '@/lib/security'
+import { createInviteSessionToken, setInviteSessionCookie } from '@/lib/invite-session-cookie'
 import { rateLimit, AUTH_RATE_LIMITS } from '@/lib/rate-limit'
 import { updateTenantProgress } from '@/lib/tenant'
 import { SAT_SECURITY_HEADERS, safeErrSummarySat } from '@/lib/sat-gate-helpers'
@@ -13,25 +13,8 @@ export const bodySizeLimit = '16kb'
 export const maxDuration = 15
 
 const MAX_BODY_BYTES = 16 * 1024
-const HKDF_SALT = 'invite-session-v1'
 const TOKEN_ALLOWED_RE = /^[A-Za-z0-9\-_]{8,128}$/
 const BASE_MIN_RESP_MS = 42
-
-function deriveHmacKey(secret: Uint8Array): Uint8Array {
-  const ikm = Buffer.from(secret)
-  const saltBuf = Buffer.from(HKDF_SALT, 'utf8')
-  const prk = crypto.createHmac('sha256', saltBuf).update(ikm).digest()
-  const info = Buffer.from('invite-session-cookie-v1', 'utf8')
-  const okm = crypto.createHmac('sha256', prk).update(info).digest()
-  return new Uint8Array(okm)
-}
-
-function signCookieValue(rawToken: string, key: Uint8Array): string {
-  const hmac = crypto.createHmac('sha256', Buffer.from(key))
-  hmac.update(rawToken)
-  const sig = hmac.digest('base64url')
-  return rawToken + '.' + sig
-}
 
 function checkOriginOrReferer(headers: Headers): boolean {
   const allowlist = getPublicHostsAllowlist()
@@ -138,20 +121,6 @@ async function executeAcceptTransaction(membershipId: string, userId: string, ne
   })
 }
 
-async function createInviteSessionToken(userId: string, memberId: string): Promise<string> {
-  const secret = getAuthSecretOrThrow()
-  const jti = crypto.randomUUID()
-  const sessionTokenUnsigned = await new SignJWT({ userId, memberId, jti })
-    .setProtectedHeader({ alg: 'HS256' })
-    .setJti(jti)
-    .setIssuedAt()
-    .setExpirationTime('10m')
-    .sign(secret)
-
-  const hmacKey = deriveHmacKey(secret)
-  return signCookieValue(sessionTokenUnsigned, hmacKey)
-}
-
 async function enforceMinResponseTime(startTs: number): Promise<void> {
   const delta = Date.now() - startTs
   if (delta < BASE_MIN_RESP_MS) {
@@ -218,16 +187,7 @@ export async function POST(request: NextRequest) {
     }
 
     const response = NextResponse.json({ success: true, redirect: '/auth/complete-registration' }, { headers: baseHeaders })
-    response.cookies.set({
-      name: 'invite_session',
-      value: sessionTokenSigned,
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'strict',
-      path: '/api/auth',
-      maxAge: 60 * 10,
-      priority: 'high'
-    })
+    setInviteSessionCookie(response, sessionTokenSigned)
 
     await enforceMinResponseTime(startTs)
     return response

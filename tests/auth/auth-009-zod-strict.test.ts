@@ -34,7 +34,7 @@ describe('AUTH-009: Zod .strict() bloquea overposting y prototype pollution', ()
   test('signUpSchema bloquea payload malicioso JSON-parseado con __proto__: Object.prototype sin leak', () => {
     const malicious = JSON.parse('{"name":"Maria","email":"m@test.mx","password":"Valido12345Aa!","confirmPassword":"Valido12345Aa!","__proto__":{"polluted":true}}')
     const parse = signUpSchema.safeParse(malicious)
-    expect(parse.success).toBe(true)
+    expect(parse.success).toBe(false)
     const polluted = (Object.prototype as { polluted?: unknown }).polluted
     expect(polluted).toBeUndefined()
   })

@@ -54,6 +54,7 @@ const DEFAULT_OVERRIDES: Record<SystemRoleId, SystemRoleOverride> = {
       massPanel: true,
       orgCompanies: true,
       orgUsers: true,
+      orgUsersManualActivation: true,
       orgProfiles: true,
       orgRoles: true,
       orgSettings: true,
@@ -97,6 +98,7 @@ const DEFAULT_OVERRIDES: Record<SystemRoleId, SystemRoleOverride> = {
       massPanel: true,
       orgCompanies: false,
       orgUsers: false,
+      orgUsersManualActivation: false,
       orgProfiles: false,
       orgRoles: false,
       orgSettings: false,
@@ -140,6 +142,7 @@ const DEFAULT_OVERRIDES: Record<SystemRoleId, SystemRoleOverride> = {
       massPanel: false,
       orgCompanies: false,
       orgUsers: false,
+      orgUsersManualActivation: false,
       orgProfiles: false,
       orgRoles: false,
       orgSettings: false,
@@ -322,6 +325,44 @@ export class AdminRoleValidationError extends Error {
     super(message)
     this.name = 'AdminRoleValidationError'
   }
+}
+
+interface MemberGranularCheckParams {
+  organizationId: string
+  systemRole?: string | null
+  isOwner: boolean
+  membership: {
+    role: SystemRoleId
+    customRole?: {
+      canManageOrg: boolean
+      granularPermissions: unknown
+    } | null
+  }
+}
+
+async function checkMemberGranularOrgPermission(
+  params: MemberGranularCheckParams,
+  allowedKeys: string[]
+): Promise<boolean> {
+  if (params.isOwner || params.systemRole === 'SUPER_ADMIN') {
+    return true
+  }
+
+  if (params.membership.customRole) {
+    const granular = params.membership.customRole.granularPermissions as Record<string, unknown> | null
+    return Boolean(params.membership.customRole.canManageOrg) && allowedKeys.some(key => granular?.[key] === true)
+  }
+
+  const override = await getSystemRoleOverrideForOrg(params.organizationId, params.membership.role)
+  return Boolean(override.canManageOrg) && allowedKeys.some(key => override.granularPermissions[key] === true)
+}
+
+export async function canMemberUseManualActivation(params: MemberGranularCheckParams): Promise<boolean> {
+  return checkMemberGranularOrgPermission(params, ['orgUsersManualActivation'])
+}
+
+export async function canMemberManageUsers(params: MemberGranularCheckParams): Promise<boolean> {
+  return checkMemberGranularOrgPermission(params, ['orgUsers', 'orgUsersManualActivation'])
 }
 
 // ===================== Zod schemas =====================

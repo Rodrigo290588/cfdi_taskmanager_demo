@@ -17,6 +17,8 @@ function isSensitiveAuditKey(key: string) {
     'token',
     'invitationtoken',
     'invitationtokenhash',
+    'activationcode',
+    'activationcodehash',
     'authorization',
     'authorizationheader',
     'accesstoken',

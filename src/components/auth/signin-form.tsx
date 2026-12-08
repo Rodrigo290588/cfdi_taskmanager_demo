@@ -2,12 +2,13 @@
 
 import { useState, type SyntheticEvent } from 'react'
 import { signIn } from 'next-auth/react'
+import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Mail, Lock, AlertCircle, Eye, EyeOff } from 'lucide-react'
+import { Mail, Lock, AlertCircle, Eye, EyeOff, KeyRound } from 'lucide-react'
 import { signInSchema } from '@/schemas/auth'
 import { safeRedirectUrl } from '@/lib/security'
 
@@ -260,6 +261,15 @@ export function SignInForm() {
       >
         {isLoading ? 'Iniciando Sesión...' : 'Iniciar Sesión'}
       </Button>
+
+      <div className="text-center pt-1">
+        <Button variant="link" className="h-auto px-0 text-xs text-muted-foreground" asChild>
+          <Link href="/auth/activate" className="inline-flex items-center gap-1.5">
+            <KeyRound className="h-3.5 w-3.5" />
+            ¿Tienes un código de activación? Activa tu cuenta aquí
+          </Link>
+        </Button>
+      </div>
     </form>
   )
 }

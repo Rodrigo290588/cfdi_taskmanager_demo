@@ -1,0 +1,22 @@
+# Checklist
+
+- [x] `prisma/schema.prisma` define `ActivationMode` (`EMAIL`, `MANUAL_CODE`) y las columnas `activationMode`, `activationCodeHash`, `activationCodeExpiresAt` y `activationCodeAttempts` en `Member` con su migración aplicada.
+- [x] `POST /api/admin/users/invite` conserva 100% su comportamiento actual y no expone `invitationToken` (`[SAST-FIX #6]`).
+- [x] `POST /api/admin/users/manual-activation` da de alta usuarios en modo `MANUAL_CODE` sin invocar envío de correo SMTP.
+- [x] El código de activación tiene al menos 80 bits de entropía (`XXXX-XXXX-XXXX-XXXX`, sin caracteres ambiguos `0/O/1/I/L`) y se almacena únicamente como HMAC-SHA256 ligado a `(memberId, email)`.
+- [x] El código en texto plano se muestra al administrador una sola vez en el modal y las respuestas admin incluyen `Cache-Control: no-store, private, no-cache, max-age=0` y `Pragma: no-cache`.
+- [x] `GET /api/admin/users/invite` solo devuelve metadatos seguros (`activationMode`, `activationCodeExpiresAt`, `activationCodeExpired`, `activationCodeLocked`) y nunca el código ni su hash.
+- [x] El código manual tiene vigencia estricta de 30 minutos y se consume de forma atómica en un solo uso (anti-replay).
+- [x] Tras 5 intentos fallidos de activación, el código se invalida automáticamente (`activationCodeHash = null`) y requiere regeneración por un administrador.
+- [x] `POST /api/auth/activate` aplica validación CSRF (`Origin`/`Referer`), límite de payload ≤ 16KB, rate-limit dual por IP y correo, y tiempo de respuesta uniforme con error genérico anti-enumeración.
+- [x] Existe separación criptográfica de dominios: un token de correo falla en `/api/auth/activate` y un código manual falla en `/api/auth/invite/accept`.
+- [x] El usuario nuevo define su propia contraseña robusta mediante `/auth/complete-registration` (`validatePasswordStrength`) usando la cookie `invite_session` `HttpOnly` firmada; el administrador nunca conoce la contraseña final.
+- [x] Si el usuario ya existía con contraseña activa en otra organización, su membresía se aprueba directamente sin solicitar nueva contraseña.
+- [x] `POST /api/admin/users/manual-activation/[id]/regenerate` valida aislamiento multi-tenant (`403` entre organizaciones), invalida el código anterior y reinicia intentos a `0`.
+- [x] El permiso `Permission.USER_MANUAL_ACTIVATION` y `granularPermissions.orgUsersManualActivation` están registrados y configurables vía Switch en `/admin/roles`.
+- [x] `src/lib/audit.ts` redacta `activationcode` y `activationcodehash`, y `AuditLog` registra creación, regeneración y activación sin fuga de secretos en BD ni consola.
+- [x] `src/lib/mail.ts` bloquea el fallback automático a `smtp.ethereal.email` en `NODE_ENV === 'production'`.
+- [x] Los nuevos helpers en `src/lib/` no contienen `import 'server-only'`.
+- [x] `/auth/signin` incluye el acceso *"¿Tienes un código de activación?"* hacia `/auth/activate` y `src/proxy.ts` permite el acceso público a `/auth/activate`.
+- [x] `npm run test:unit`, `npm run test:auth` y `npm run lint` pasan sin errores ni regresiones.
+- [x] Todos los casos de `guia-pruebas.md` (`TC-01` a `TC-08` y `SEC-01` a `SEC-10`) fueron validados, se recordó al usuario correr `npm run build` manualmente y `CHANGELOG.md` quedó actualizado al cierre.

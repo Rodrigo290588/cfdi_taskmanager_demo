@@ -161,12 +161,14 @@ describe('rate-limit :: Clear store helper', () => {
 })
 
 describe('rate-limit :: Constants blocks (AUTH, DASHBOARD, COMPANIES, USER)', () => {
-  it('AUTH_RATE_LIMITS tiene 8 entries (registerIp, signinEmail, invite, etc.)', () => {
+  it('AUTH_RATE_LIMITS tiene 10 entries (registerIp, signinEmail, invite, manualActivate, etc.)', () => {
     const keys = Object.keys(AUTH_RATE_LIMITS)
-    expect(keys.length).toBe(8)
+    expect(keys.length).toBe(10)
     expect(keys).toContain('registerIp')
     expect(keys).toContain('signinEmail')
     expect(keys).toContain('inviteVerifyIp')
+    expect(keys).toContain('manualActivateIp')
+    expect(keys).toContain('manualActivateEmail')
     for (const k of keys) {
       const cfg = AUTH_RATE_LIMITS[k as keyof typeof AUTH_RATE_LIMITS]
       expect(cfg.key.startsWith('auth:')).toBe(true)

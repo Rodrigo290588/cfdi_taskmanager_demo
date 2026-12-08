@@ -12,9 +12,15 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Users, Mail, UserPlus, Loader2, Copy, Check, Building2, ChevronDown } from 'lucide-react'
+import { Users, Mail, UserPlus, Loader2, Copy, Check, Building2, ChevronDown, KeyRound } from 'lucide-react'
 import { showSuccess, showError } from '@/lib/toast'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import {
+  ManualActivationCodeDialog,
+  type ManualActivationCodeDisplay
+} from '@/components/admin/manual-activation-code-dialog'
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -24,12 +30,28 @@ import {
 
 interface UserInvitationFormProps {
   onSuccess?: () => void
+  canUseManualActivation?: boolean
+  orgId?: string
 }
 
-export function UserInvitationForm({ onSuccess }: UserInvitationFormProps) {
+async function parseJsonResponse<T>(response: Response): Promise<T> {
+  const contentType = response.headers.get('content-type') || ''
+  if (!contentType.toLowerCase().includes('application/json')) {
+    throw new Error(`Error HTTP ${response.status}: el servidor devolvió una respuesta no JSON. Verifica que next dev esté actualizado.`)
+  }
+  return response.json() as Promise<T>
+}
+
+export function UserInvitationForm({
+  onSuccess,
+  canUseManualActivation = false,
+  orgId
+}: UserInvitationFormProps) {
   const [loading, setLoading] = useState(false)
   const [roles, setRoles] = useState<Array<{ id: string; name: string; isSystemRole: boolean }>>([])
   const [companies, setCompanies] = useState<Array<{ id: string; businessName: string; rfc: string }>>([])
+  const [activationMode, setActivationMode] = useState<'EMAIL' | 'MANUAL_CODE'>('EMAIL')
+  const [manualActivationData, setManualActivationData] = useState<ManualActivationCodeDisplay | null>(null)
   
   // Dialog state
   const [showInviteDialog, setShowInviteDialog] = useState(false)
@@ -127,7 +149,63 @@ export function UserInvitationForm({ onSuccess }: UserInvitationFormProps) {
     
     try {
       setLoading(true)
-      
+
+      const useManual = canUseManualActivation && activationMode === 'MANUAL_CODE'
+
+      if (useManual) {
+        const manualPayload = {
+          email: formData.email.trim(),
+          name: formData.name.trim(),
+          roleId: formData.roleId,
+          companyIds: formData.companyIds,
+          ...(isProvider
+            ? {
+                providerRfc: formData.providerRfc?.trim(),
+                providerName: formData.providerName?.trim()
+              }
+            : {}),
+          ...(orgId ? { orgId } : {})
+        }
+
+        const response = await fetch('/api/admin/users/manual-activation', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(manualPayload)
+        })
+
+        const data = await parseJsonResponse<{
+          error?: string
+          activationCode?: string
+          activationUrl?: string
+          expiresAt?: string
+          existingUser?: boolean
+        }>(response)
+
+        if (!response.ok) {
+          throw new Error(data.error || 'Error al generar código de activación manual')
+        }
+
+        setManualActivationData({
+          email: formData.email.trim().toLowerCase(),
+          name: formData.name.trim(),
+          activationCode: data.activationCode || '',
+          activationUrl: data.activationUrl || '/auth/activate',
+          expiresAt: data.expiresAt || '',
+          existingUser: data.existingUser
+        })
+
+        showSuccess(
+          'Código generado exitosamente',
+          data.existingUser
+            ? 'El usuario ya existía y quedó listo para activar su acceso a esta organización.'
+            : 'Comparte el código de activación por un canal interno autorizado.'
+        )
+
+        setFormData({ email: '', name: '', roleId: 'VIEWER', companyIds: [], providerRfc: '', providerName: '' })
+        if (onSuccess) onSuccess()
+        return
+      }
+
       const response = await fetch('/api/admin/users/invite', {
         method: 'POST',
         headers: {
@@ -136,7 +214,11 @@ export function UserInvitationForm({ onSuccess }: UserInvitationFormProps) {
         body: JSON.stringify(formData)
       })
 
-      const data = await response.json()
+      const data = await parseJsonResponse<{
+        error?: string
+        existingUser?: boolean
+        invitationToken?: string
+      }>(response)
 
       if (!response.ok) {
         throw new Error(data.error || 'Error al invitar usuario')
@@ -166,19 +248,49 @@ export function UserInvitationForm({ onSuccess }: UserInvitationFormProps) {
     }
   }
 
+  const isManualMode = canUseManualActivation && activationMode === 'MANUAL_CODE'
+
   return (
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <UserPlus className="h-5 w-5" />
-          Invitar Usuario
+          Alta de Usuario
         </CardTitle>
         <CardDescription>
-          Invite nuevos usuarios a unirse a su organización
+          Agregue nuevos usuarios a su organización por correo o código de activación manual
         </CardDescription>
       </CardHeader>
       <CardContent>
         <form onSubmit={handleSubmit} className="space-y-4">
+          {canUseManualActivation && (
+            <div className="space-y-2">
+              <Label>Modo de activación</Label>
+              <Tabs
+                value={activationMode}
+                onValueChange={(value) => setActivationMode(value as 'EMAIL' | 'MANUAL_CODE')}
+              >
+                <TabsList className="grid w-full grid-cols-2">
+                  <TabsTrigger value="EMAIL" className="gap-1.5">
+                    <Mail className="h-3.5 w-3.5" />
+                    Invitación por correo
+                  </TabsTrigger>
+                  <TabsTrigger value="MANUAL_CODE" className="gap-1.5">
+                    <KeyRound className="h-3.5 w-3.5" />
+                    Código manual (sin correo)
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
+              {isManualMode && (
+                <Alert>
+                  <KeyRound className="h-4 w-4" />
+                  <AlertDescription className="text-xs">
+                    No se enviará ningún correo electrónico. Se generará un código único con vigencia de 30 minutos para que el usuario defina su propia contraseña.
+                  </AlertDescription>
+                </Alert>
+              )}
+            </div>
+          )}
           <div className="space-y-2">
             <Label htmlFor="email">
               <Mail className="h-4 w-4 inline mr-1" />
@@ -307,17 +419,23 @@ export function UserInvitationForm({ onSuccess }: UserInvitationFormProps) {
             {loading ? (
               <>
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                Invitando...
+                {isManualMode ? 'Generando código...' : 'Invitando...'}
               </>
             ) : (
               <>
-                <UserPlus className="mr-2 h-4 w-4" />
-                Invitar Usuario
+                {isManualMode ? <KeyRound className="mr-2 h-4 w-4" /> : <UserPlus className="mr-2 h-4 w-4" />}
+                {isManualMode ? 'Crear usuario y generar código' : 'Invitar Usuario'}
               </>
             )}
           </Button>
         </form>
       </CardContent>
+
+      <ManualActivationCodeDialog
+        open={Boolean(manualActivationData)}
+        data={manualActivationData}
+        onClose={() => setManualActivationData(null)}
+      />
 
       <Dialog open={showInviteDialog} onOpenChange={setShowInviteDialog}>
         <DialogContent className="sm:max-w-md">

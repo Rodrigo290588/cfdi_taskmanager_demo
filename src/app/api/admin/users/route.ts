@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import crypto from 'node:crypto'
 import { auth } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
+import { canMemberManageUsers } from '@/lib/admin-roles'
 
 // [HARDENING P0 - Fix #6] Alinear contrato doc: SÓLO Owner o SUPER_ADMIN/systemRole ADMIN.
 // - Anterior: permitía membership.role === 'ADMIN' (rol de membresía local)
@@ -29,7 +30,15 @@ export async function GET(request: NextRequest) {
         status: 'APPROVED',
         ...(requestedOrgId ? { organizationId: requestedOrgId } : {})
       },
-      include: { organization: true }
+      include: {
+        organization: true,
+        customRole: {
+          select: {
+            canManageOrg: true,
+            granularPermissions: true
+          }
+        }
+      }
     })
 
     if (!membership) {
@@ -42,8 +51,17 @@ export async function GET(request: NextRequest) {
     const isOwner = membership.organization.ownerId === session.user.id
     const isSuperAdmin = (session.user.systemRole as string) === 'SUPER_ADMIN'
     const isAdmin = membership.role === 'ADMIN'
+    const canManageUsers = await canMemberManageUsers({
+      organizationId: membership.organizationId,
+      systemRole: session.user.systemRole as string | undefined,
+      isOwner,
+      membership: {
+        role: membership.role,
+        customRole: membership.customRole
+      }
+    })
 
-    if (!isOwner && !isSuperAdmin && !isAdmin) {
+    if (!isOwner && !isSuperAdmin && !isAdmin && !canManageUsers) {
       return NextResponse.json(
         { error: 'No tienes permisos para ver los usuarios', reqId },
         { status: 403, headers: { 'X-Request-Id': reqId } }

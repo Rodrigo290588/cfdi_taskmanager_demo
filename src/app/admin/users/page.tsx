@@ -4,7 +4,11 @@ import { useState, useEffect } from 'react'
 import { UserInvitationForm } from '@/components/admin/user-invitation-form'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
-import { Users, Mail, UserCheck, Clock, CheckCircle, Trash2, Edit2, ShieldAlert } from 'lucide-react'
+import { Users, Mail, UserCheck, Clock, CheckCircle, Trash2, Edit2, ShieldAlert, KeyRound, RefreshCw } from 'lucide-react'
+import {
+  ManualActivationCodeDialog,
+  type ManualActivationCodeDisplay
+} from '@/components/admin/manual-activation-code-dialog'
 import { Switch } from '@/components/ui/switch'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
@@ -28,11 +32,23 @@ export interface Invitation {
   status: string
   invitationTokenHash?: string | null
   isCustomRole?: boolean
+  activationMode?: 'EMAIL' | 'MANUAL_CODE'
+  activationCodeExpiresAt?: string | null
+  activationCodeExpired?: boolean
+  activationCodeLocked?: boolean
 }
 
 interface ActiveUser extends Invitation {
   roleId: string
   companyIds: string[]
+}
+
+async function parseJsonResponse<T>(response: Response): Promise<T> {
+  const contentType = response.headers.get('content-type') || ''
+  if (!contentType.toLowerCase().includes('application/json')) {
+    throw new Error(`Error HTTP ${response.status}: el servidor devolvió una respuesta no JSON. Verifica que next dev esté actualizado.`)
+  }
+  return response.json() as Promise<T>
 }
 
 function UsersManagementPage() {
@@ -50,6 +66,9 @@ function UsersManagementPage() {
   const [roles, setRoles] = useState<Array<{ id: string; name: string; isSystemRole: boolean }>>([])
   const [companies, setCompanies] = useState<Array<{ id: string; businessName: string; rfc: string }>>([])
   const [savingEdit, setSavingEdit] = useState(false)
+  const [canUseManualActivation, setCanUseManualActivation] = useState(false)
+  const [regeneratingId, setRegeneratingId] = useState<string | null>(null)
+  const [regeneratedCodeData, setRegeneratedCodeData] = useState<ManualActivationCodeDisplay | null>(null)
 
   async function fetchRoles() {
     try {
@@ -74,14 +93,19 @@ function UsersManagementPage() {
   async function fetchInvitations() {
     try {
       const url = orgId ? `/api/admin/users/invite?orgId=${orgId}` : '/api/admin/users/invite'
-      const response = await fetch(url)
-      const data = await response.json()
+      const response = await fetch(url, { cache: 'no-store' })
+      const data = await parseJsonResponse<{
+        error?: string
+        invitations?: Invitation[]
+        canUseManualActivation?: boolean
+      }>(response)
 
       if (!response.ok) {
         throw new Error(data.error || 'Error al cargar invitaciones')
       }
 
-      setInvitations(data.invitations)
+      setInvitations(data.invitations || [])
+      setCanUseManualActivation(Boolean(data.canUseManualActivation))
     } catch (error) {
       showError('Error al cargar invitaciones', error instanceof Error ? error.message : 'Error desconocido')
     } finally {
@@ -93,7 +117,10 @@ function UsersManagementPage() {
     try {
       const url = orgId ? `/api/admin/users?orgId=${orgId}` : '/api/admin/users'
       const response = await fetch(url, { cache: 'no-store' })
-      const data = await response.json()
+      const data = await parseJsonResponse<{
+        error?: string
+        users?: ActiveUser[]
+      }>(response)
 
       if (!response.ok) {
         throw new Error(data.error || 'Error al cargar usuarios activos')
@@ -228,6 +255,43 @@ function UsersManagementPage() {
     })
   }
 
+  const handleRegenerateCode = async (invitation: Invitation) => {
+    try {
+      setRegeneratingId(invitation.id)
+      const response = await fetch(`/api/admin/users/manual-activation/${invitation.id}/regenerate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(orgId ? { orgId } : {})
+      })
+      const data = await parseJsonResponse<{
+        error?: string
+        email?: string
+        name?: string | null
+        activationCode?: string
+        activationUrl?: string
+        expiresAt?: string
+      }>(response)
+
+      if (!response.ok) {
+        throw new Error(data.error || 'No se pudo regenerar el código')
+      }
+
+      setRegeneratedCodeData({
+        email: data.email || invitation.email,
+        name: data.name ?? invitation.name,
+        activationCode: data.activationCode || '',
+        activationUrl: data.activationUrl || '/auth/activate',
+        expiresAt: data.expiresAt || ''
+      })
+      showSuccess('Código regenerado', 'El código anterior quedó invalidado.')
+      void fetchInvitations()
+    } catch (error) {
+      showError('Error', error instanceof Error ? error.message : 'No se pudo regenerar el código')
+    } finally {
+      setRegeneratingId(null)
+    }
+  }
+
   const handleOpenEdit = (user: ActiveUser) => {
     setEditingUser(user)
     setEditFormData({
@@ -316,7 +380,11 @@ function UsersManagementPage() {
 
       <div className="grid gap-6 lg:grid-cols-2">
         {/* User Invitation Form */}
-        <UserInvitationForm onSuccess={fetchInvitations} />
+        <UserInvitationForm
+          onSuccess={fetchInvitations}
+          canUseManualActivation={canUseManualActivation}
+          orgId={orgId}
+        />
 
         {/* Pending Invitations */}
         <Card>
@@ -357,14 +425,51 @@ function UsersManagementPage() {
                         <p className="text-sm text-gray-500">{invitation.email}</p>
                       </div>
                     </div>
-                    <div className="flex items-center space-x-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Badge variant={getRoleBadgeVariant(invitation.role, invitation.isCustomRole)}>
                         {getRoleLabel(invitation.role, invitation.isCustomRole)}
                       </Badge>
-                      <Badge variant="outline">
-                        <Clock className="h-3 w-3 mr-1" />
-                        Pendiente
+                      <Badge variant="outline" className="gap-1">
+                        {invitation.activationMode === 'MANUAL_CODE' ? (
+                          <>
+                            <KeyRound className="h-3 w-3" />
+                            Código manual
+                          </>
+                        ) : (
+                          <>
+                            <Mail className="h-3 w-3" />
+                            Correo
+                          </>
+                        )}
                       </Badge>
+                      {invitation.activationCodeLocked ? (
+                        <Badge variant="outline" className="text-red-700 border-red-200 bg-red-50 dark:text-red-300 dark:border-red-800 dark:bg-red-950/30">
+                          <ShieldAlert className="h-3 w-3 mr-1" />
+                          Bloqueado
+                        </Badge>
+                      ) : invitation.activationCodeExpired ? (
+                        <Badge variant="outline" className="text-amber-700 border-amber-200 bg-amber-50 dark:text-amber-300 dark:border-amber-800 dark:bg-amber-950/30">
+                          <Clock className="h-3 w-3 mr-1" />
+                          Expirado
+                        </Badge>
+                      ) : (
+                        <Badge variant="outline">
+                          <Clock className="h-3 w-3 mr-1" />
+                          Pendiente
+                        </Badge>
+                      )}
+                      {canUseManualActivation && (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8 text-muted-foreground hover:text-primary"
+                          onClick={() => void handleRegenerateCode(invitation)}
+                          disabled={regeneratingId === invitation.id}
+                          title="Generar nuevo código manual"
+                        >
+                          <RefreshCw className={`h-4 w-4 ${regeneratingId === invitation.id ? 'animate-spin' : ''}`} />
+                        </Button>
+                      )}
                       <Button 
                         variant="ghost" 
                         size="icon" 
@@ -539,6 +644,12 @@ function UsersManagementPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <ManualActivationCodeDialog
+        open={Boolean(regeneratedCodeData)}
+        data={regeneratedCodeData}
+        onClose={() => setRegeneratedCodeData(null)}
+        title="Nuevo Código de Activación"
+      />
     </div>
   )
 }

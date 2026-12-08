@@ -55,12 +55,14 @@ describe('AUTH-006: Invite Accept — doble claim detectado (simulación de tran
 
 describe('AUTH-007: getAuthSecretOrThrow — fallback hardcodeado "secret" eliminado', () => {
   test('sin NEXTAUTH_URL ni NEXTAUTH_SECRET — throw seguro (no devuelve fallback)', () => {
+    process.env.AUTH_SECRET = ''
     process.env.NEXTAUTH_SECRET = ''
     process.env.NEXTAUTH_URL = ''
     expect(() => getAuthSecretOrThrow()).toThrow(/AUTH_SECRET|NEXTAUTH_SECRET/)
   })
 
   test('con NEXTAUTH_SECRET válido >=32 chars — retorna ok', () => {
+    process.env.AUTH_SECRET = ''
     process.env.NEXTAUTH_SECRET = 'a'.repeat(64)
     expect(getAuthSecretOrThrow()).toHaveLength(64)
   })
@@ -68,6 +70,7 @@ describe('AUTH-007: getAuthSecretOrThrow — fallback hardcodeado "secret" elimi
   test('AUTH-PAYLOAD-005 JWTs inválidos — al menos 32 chars es requerido para el secret, sin fallback', () => {
     void AUTH_PAYLOAD_005_INVALID_JWTS
     for (let i = 0; i < AUTH_PAYLOAD_005_INVALID_JWTS.length; i++) {
+      process.env.AUTH_SECRET = ''
       process.env.NEXTAUTH_SECRET = ''
       expect(() => getAuthSecretOrThrow()).toThrow()
     }

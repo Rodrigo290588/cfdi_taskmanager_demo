@@ -158,12 +158,40 @@ export const { auth: authMiddleware, handlers: _h, signIn: _sI, signOut: _sO } =
                 status: "APPROVED",
                 organization: { onboardingCompleted: true },
               },
-              select: { role: true, organizationId: true },
+              select: {
+                role: true,
+                organizationId: true,
+                canManageOrg: true,
+                granularPermissions: true,
+                customRole: {
+                  select: {
+                    canManageOrg: true,
+                    granularPermissions: true,
+                  },
+                },
+              },
             })
-            token.memberships = mems.map((m) => ({
-              organizationId: m.organizationId,
-              role: m.role as MemberRole,
-            })) as JWT["memberships"]
+            token.memberships = mems.map((m) => {
+              const customGranular = (m.customRole?.granularPermissions as Record<string, unknown> | null) || null
+              const memberGranular = (m.granularPermissions as Record<string, unknown> | null) || null
+              const canManageOrg = m.role === "ADMIN" || Boolean(m.customRole?.canManageOrg) || Boolean(m.canManageOrg)
+              const canManageUsers =
+                m.role === "ADMIN" ||
+                (Boolean(m.customRole?.canManageOrg) && (customGranular?.orgUsers === true || customGranular?.orgUsersManualActivation === true)) ||
+                (Boolean(m.canManageOrg) && (memberGranular?.orgUsers === true || memberGranular?.orgUsersManualActivation === true))
+              const canManageRoles =
+                m.role === "ADMIN" ||
+                (Boolean(m.customRole?.canManageOrg) && customGranular?.orgRoles === true) ||
+                (Boolean(m.canManageOrg) && memberGranular?.orgRoles === true)
+
+              return {
+                organizationId: m.organizationId,
+                role: m.role as MemberRole,
+                canManageOrg,
+                canManageUsers,
+                canManageRoles,
+              }
+            }) as JWT["memberships"]
           } catch (e) {
             console.error("JWT ERROR:", e);
             // JWT mint no debe hard-fallar por DB transient errors.

@@ -45,7 +45,8 @@ function isAuthNextAuthInternalPath(pathname: string): boolean {
     pathname.startsWith("/auth/forgot-password") ||
     pathname.startsWith("/auth/reset-password") ||
     pathname.startsWith("/auth/signup") ||
-    pathname.startsWith("/auth/verify")
+    pathname.startsWith("/auth/verify") ||
+    pathname.startsWith("/auth/activate")
   )
 }
 
@@ -82,8 +83,22 @@ function onRequest(req: NextRequestWithAuth) {
     if (!isLoggedIn) {
       return withSecurityHeaders(NextResponse.redirect(new URL("/auth/signin", req.nextUrl)))
     }
-    const userRole = (req.auth?.user as { systemRole?: string } | undefined)?.systemRole
-    if (userRole !== "SUPER_ADMIN" && userRole !== "ADMIN") {
+    const sessionUser = req.auth?.user as {
+      systemRole?: string
+      memberships?: Array<{
+        role?: string
+        canManageOrg?: boolean
+        canManageUsers?: boolean
+        canManageRoles?: boolean
+      }>
+    } | undefined
+    const userRole = sessionUser?.systemRole
+    const hasOrgAdminAccess = Boolean(
+      sessionUser?.memberships?.some(
+        m => m.role === "ADMIN" || m.canManageOrg === true || m.canManageUsers === true || m.canManageRoles === true
+      )
+    )
+    if (userRole !== "SUPER_ADMIN" && userRole !== "ADMIN" && !hasOrgAdminAccess) {
       return withSecurityHeaders(NextResponse.redirect(new URL("/dashboard", req.nextUrl)))
     }
   }

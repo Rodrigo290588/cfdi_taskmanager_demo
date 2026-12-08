@@ -207,10 +207,41 @@ const authOptionsBase: NextAuthConfig = {
               status: "APPROVED",
               organization: { onboardingCompleted: true },
             },
-            select: { organizationId: true, role: true },
+            select: {
+              organizationId: true,
+              role: true,
+              canManageOrg: true,
+              granularPermissions: true,
+              customRole: {
+                select: {
+                  canManageOrg: true,
+                  granularPermissions: true
+                }
+              }
+            },
           })
-          token.memberships = mems as JWT["memberships"]
-          console.log('[auth.ts] jwt() fetched memberships:', mems)
+          token.memberships = mems.map(m => {
+            const customGranular = (m.customRole?.granularPermissions as Record<string, unknown> | null) || null
+            const memberGranular = (m.granularPermissions as Record<string, unknown> | null) || null
+            const canManageOrg = m.role === 'ADMIN' || Boolean(m.customRole?.canManageOrg) || Boolean(m.canManageOrg)
+            const canManageUsers =
+              m.role === 'ADMIN' ||
+              (Boolean(m.customRole?.canManageOrg) && (customGranular?.orgUsers === true || customGranular?.orgUsersManualActivation === true)) ||
+              (Boolean(m.canManageOrg) && (memberGranular?.orgUsers === true || memberGranular?.orgUsersManualActivation === true))
+            const canManageRoles =
+              m.role === 'ADMIN' ||
+              (Boolean(m.customRole?.canManageOrg) && customGranular?.orgRoles === true) ||
+              (Boolean(m.canManageOrg) && memberGranular?.orgRoles === true)
+
+            return {
+              organizationId: m.organizationId,
+              role: m.role,
+              canManageOrg,
+              canManageUsers,
+              canManageRoles
+            }
+          }) as JWT["memberships"]
+          console.log('[auth.ts] jwt() fetched memberships:', token.memberships)
         } catch (e) {
           console.error('[auth.ts] jwt() error fetching memberships:', e)
         }

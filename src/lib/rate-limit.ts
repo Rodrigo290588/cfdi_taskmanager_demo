@@ -234,6 +234,8 @@ export const AUTH_RATE_LIMITS = {
   completeRegId:       { key: 'auth:complete:id',          limit: 3,  windowMs: 60 * 60 * 1000 },
   validatePassIp:      { key: 'auth:validate-pass:ip',     limit: 20, windowMs: 60 * 1000 },
   inviteVerifyToken:   { key: 'auth:invite:verify:token',  limit: 3,  windowMs: 15 * 60 * 1000 },
+  manualActivateIp:    { key: 'auth:manual-activate:ip',    limit: 10, windowMs: 10 * 60 * 1000 },
+  manualActivateEmail: { key: 'auth:manual-activate:email', limit: 6,  windowMs: 15 * 60 * 1000 },
 } as const;
 
 export type AuthRouteKey = keyof typeof AUTH_RATE_LIMITS

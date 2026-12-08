@@ -14,6 +14,9 @@ declare module "next-auth" {
       memberships?: Array<{
         organizationId: string
         role: MemberRole
+        canManageOrg?: boolean
+        canManageUsers?: boolean
+        canManageRoles?: boolean
       }>
     } & DefaultSession["user"]
   }
