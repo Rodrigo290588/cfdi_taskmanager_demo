@@ -2,6 +2,65 @@
 
 Este archivo documenta los cambios versionados relevantes de la aplicacion.
 
+## v1.23.0 - 2026-12-11
+
+### Resumen
+- **Portal de Recibos de Nómina para Empleados (`/employee/receipts`)**: Se implementó el portal exclusivo para empleados bajo el menú **Nómina → Mis Recibos de Nómina**, con consulta multi-empresa filtrada estrictamente en servidor por `organizationId` y `Member.employeeRfc`, tarjetas de resumen acumulado del ejercicio (excluyendo cancelados), selector de ejercicio con al menos los últimos 5 años, exportación nativa a Excel (`.xlsx`) con totales `SUMIF`, modal de detalle amplio (95% de ancho) con enmascaramiento de CLABE y descargas individuales (XML y PDF).
+- **Alta y autenticación de empleados con correo corporativo**: Se integró el rol automático estándar `Empleado` en los 3 canales de alta (`/admin/users` por correo o código de activación manual, `/admin/users-bulk` respetando las 6 columnas con RFC en columna 5 y nombre en columna 6 enviando correo de invitación, y `POST /api/external/users` con `rol_empresa: "Empleado"`, `empresas`, `rfc_empleado` y envío automático de invitación; colecciones Postman actualizadas), bloqueando dominios comerciales/gratuitos y exigiendo RFC persona física de 13 caracteres.
+- **Cancelaciones, sustituciones (`04`), descarga masiva ZIP y plantilla PDF SAT**: Se expone el estatus SAT (`VIGENTE`, `CANCELADO`, `NO_ENCONTRADO`), motivo de cancelación, enlaces bidireccionales y cadena de sustituciones; se habilitó descarga ZIP masiva (`POST /api/employee/receipts/zip`) con carpeta `cancelados/` opcional; y se actualizó `TemplateNomina.tsx` conservando su representación gráfica actual con campos RMF 2.7.1.7, Nómina 1.2 Rev. E, marca de agua y banner de cancelación.
+- **Bitácora de Entrega de Recibos (`/dashboard/nomina/delivery-audit`)**: Se agregó `PayrollReceiptDeliveryLog` y el módulo para Administradores de Nómina / RH bajo **Nómina → Bitácora de Entrega de Recibos** (sustento RMF 2.7.5.2 y LFT Art. 101) con filtros por rango de fechas en zona horaria local, RFC de empleado, RFC de empresa emisora (`issuerRfc`), correo, UUID y acción, KPIs y exportación CSV con hora local y BOM UTF-8 (`\uFEFF`).
+- **Seguridad, RBAC y pruebas**: Se registraron `Permission.EMPLOYEE_PORTAL_VIEW` (`employeePortalReceipts`) y `Permission.PAYROLL_DELIVERY_AUDIT_VIEW` (`payrollDeliveryAudit`) en `/admin/roles`, aislamiento de rutas/APIs en `src/proxy.ts` y pruebas unitarias (`employee-validation.unit.test.ts` y `employee-portal-isolation.unit.test.ts`).
+
+### Archivos Afectados Relevantes
+- `package.json`
+- `prisma/schema.prisma`
+- `prisma/migrations/20261209000000_add_employee_portal_and_delivery_logs/migration.sql`
+- `src/lib/employee-validation.ts`
+- `src/lib/employee-role.ts`
+- `src/lib/employee-context.ts`
+- `src/lib/employee-payroll-service.ts`
+- `src/lib/employee-receipts-xlsx.ts`
+- `src/lib/employee-api-helpers.ts`
+- `src/lib/permissions.ts`
+- `src/lib/admin-roles.ts`
+- `src/lib/auth.ts`
+- `src/auth-middleware.ts`
+- `src/proxy.ts`
+- `src/types/next-auth.d.ts`
+- `src/lib/user-invitation-service.ts`
+- `src/lib/external-user-provisioning.ts`
+- `src/schemas/external.ts`
+- `src/lib/cfdi-pdf.ts`
+- `src/components/pdf-templates/TemplateClassic.tsx`
+- `src/components/pdf-templates/TemplateNomina.tsx`
+- `src/components/layout/sidebar.tsx`
+- `src/components/admin/user-invitation-form.tsx`
+- `src/components/employee/employee-receipts-portal.tsx`
+- `src/components/employee/employee-receipt-detail-dialog.tsx`
+- `src/app/admin/roles/page.tsx`
+- `src/app/admin/users-bulk/page.tsx`
+- `src/app/employee/receipts/page.tsx`
+- `src/app/dashboard/nomina/delivery-audit/page.tsx`
+- `src/app/api/admin/roles/route.ts`
+- `src/app/api/admin/users/invite/route.ts`
+- `src/app/api/admin/users/manual-activation/route.ts`
+- `src/app/api/admin/users/bulk-invite/route.ts`
+- `src/app/api/external/users/route.ts`
+- `src/app/api/user/member/route.ts`
+- `src/app/api/employee/receipts/route.ts`
+- `src/app/api/employee/summary/route.ts`
+- `src/app/api/employee/receipts/[uuid]/route.ts`
+- `src/app/api/employee/receipts/[uuid]/xml/route.ts`
+- `src/app/api/employee/receipts/[uuid]/pdf/route.ts`
+- `src/app/api/employee/receipts/zip/route.ts`
+- `src/app/api/employee/receipts/export/route.ts`
+- `src/app/api/dashboard/nomina/delivery-audit/route.ts`
+- `postman/cfdi-external-users.postman_collection.json`
+- `postman/cfdi-external-services.postman_collection.json`
+- `tests/unit/lib/employee-validation.unit.test.ts`
+- `tests/unit/lib/employee-portal-isolation.unit.test.ts`
+- `.trae/specs/portal-recibos-nomina-empleados/`
+
 ## v1.22.0 - 2026-12-08
 
 ### Resumen
@@ -12,6 +71,7 @@ Este archivo documenta los cambios versionados relevantes de la aplicacion.
 - **Pruebas y documentación**: Se añadieron suites unitarias y SAST (`manual-activation-code.unit.test.ts` y `manual-activation.test.ts`), se alineó la suite `tests/auth` (`7/7` suites, `52/52` pruebas en verde) y se documentó la especificación y guía de pruebas aprobada en `.trae/specs/alta-usuarios-codigo-activacion-manual/`.
 
 ### Archivos Afectados Relevantes
+- `package.json`
 - `prisma/schema.prisma`
 - `prisma/migrations/20261204000000_add_member_manual_activation_fields/migration.sql`
 - `src/types/next-auth.d.ts`
@@ -102,6 +162,7 @@ Este archivo documenta los cambios versionados relevantes de la aplicacion.
 - **Almacenamiento opcional seguro**: Se habilitaron destinos lógicos configurables para extracción y respaldo ZIP sin modificar la persistencia actual, con cifrado en reposo, validación de rutas y protección contra ZIP Slip y bombas ZIP.
 
 ### Archivos Afectados Relevantes
+- `package.json`
 - `prisma/schema.prisma`
 - `src/app/api/mass-downloads/routines/`
 - `src/app/api/mass-downloads/storage-destinations/route.ts`

@@ -49,7 +49,8 @@ import {
   XCircle,
   Landmark,
   Settings,
-  CalendarClock
+  CalendarClock,
+  ClipboardList
 } from "lucide-react"
 
 function isAbortError(error: unknown) {
@@ -194,14 +195,16 @@ function StatefulNavCollapsible({
   title,
   icon,
   show,
+  defaultOpen = false,
   children
 }: Readonly<{
   title: string;
   icon: NavIcon;
   show: boolean;
+  defaultOpen?: boolean;
   children: ReactNode;
 }>) {
-  const [isOpen, setIsOpen] = useState(false);
+  const [isOpen, setIsOpen] = useState(defaultOpen);
   if (!show) return null;
   return (
     <NavCollapsible title={title} icon={icon} isOpen={isOpen} onOpenChange={setIsOpen}>
@@ -337,7 +340,11 @@ function SubNavLinkItem({
   );
 }
 
-function useNavigationPermissions(moduleFlags: FiscalEntity['moduleFlags'], orgId?: string) {
+function useNavigationPermissions(
+  moduleFlags: FiscalEntity['moduleFlags'],
+  orgId?: string,
+  sessionIsEmployeeOnly = false
+) {
   const { hasPermission } = usePermissions();
   const { hasAccess: hasCompanyAccess } = useCompanyAccess();
 
@@ -350,29 +357,57 @@ function useNavigationPermissions(moduleFlags: FiscalEntity['moduleFlags'], orgI
   const granularEmission = moduleFlags?.granularPermissions?.emissionDashboard !== false;
   const granularReception = moduleFlags?.granularPermissions?.receptionDashboard !== false;
   const granularProvider = moduleFlags?.granularPermissions?.providerDashboard !== false;
+  const showEmployeePortal = moduleFlags?.granularPermissions?.employeePortalReceipts === true || sessionIsEmployeeOnly;
+  const isEmployeeOnly =
+    sessionIsEmployeeOnly ||
+    (
+      showEmployeePortal &&
+      moduleFlags?.canViewEmission === false &&
+      moduleFlags?.canViewReception === false &&
+      moduleFlags?.canViewPayroll === false &&
+      moduleFlags?.canViewSatPortal === false &&
+      moduleFlags?.canViewMassDownloads === false &&
+      moduleFlags?.canManageOrg !== true
+    );
   
   const isProviderOnly = moduleFlags?.granularPermissions?.providerDashboard === true && !isEmissionEnabled && !isReceptionEnabled;
   const isEmissionReceptionDisabled = !isEmissionEnabled && !isReceptionEnabled;
   const isOrgCompaniesDisabled = moduleFlags?.canManageOrg === false && moduleFlags?.granularPermissions?.orgCompanies === false;
 
+  const showCorporatePayroll = !isEmployeeOnly && hasPermission(Permission.MODULE_PAYROLL_VIEW, orgId) && isPayrollEnabled;
+  const showPayrollDeliveryAudit =
+    showCorporatePayroll && moduleFlags?.granularPermissions?.payrollDeliveryAudit !== false;
+
   return {
-    showEmission: hasPermission(Permission.MODULE_EMISSION_VIEW, orgId) && isEmissionEnabled && granularEmission,
-    showReception: hasPermission(Permission.MODULE_RECEPTION_VIEW, orgId) && isReceptionEnabled && granularReception,
-    showPayroll: hasPermission(Permission.MODULE_PAYROLL_VIEW, orgId) && isPayrollEnabled,
-    showProvider: granularProvider,
-    showMassDownloads: hasPermission(Permission.MODULE_MASS_DOWNLOADS_VIEW, orgId) && isMassDownloadsEnabled,
-    showSatPortal: hasPermission(Permission.MODULE_SAT_PORTAL_VIEW, orgId) && isSatPortalEnabled,
-    canViewInvoices: hasPermission(Permission.INVOICE_READ, orgId) && hasCompanyAccess && !isEmissionReceptionDisabled,
-    canViewEmpresas: hasPermission(Permission.COMPANY_READ, orgId) && !isProviderOnly && !isOrgCompaniesDisabled,
-    canShowEmissionFeature: hasPermission(Permission.MODULE_EMISSION_VIEW, orgId) && isEmissionEnabled,
+    isEmployeeOnly,
+    showEmployeePortal,
+    showCorporatePayroll,
+    showPayrollDeliveryAudit,
+    showPayrollMenu: showCorporatePayroll || showEmployeePortal,
+    showEmission: !isEmployeeOnly && hasPermission(Permission.MODULE_EMISSION_VIEW, orgId) && isEmissionEnabled && granularEmission,
+    showReception: !isEmployeeOnly && hasPermission(Permission.MODULE_RECEPTION_VIEW, orgId) && isReceptionEnabled && granularReception,
+    showProvider: !isEmployeeOnly && granularProvider,
+    showMassDownloads: !isEmployeeOnly && hasPermission(Permission.MODULE_MASS_DOWNLOADS_VIEW, orgId) && isMassDownloadsEnabled,
+    showSatPortal: !isEmployeeOnly && hasPermission(Permission.MODULE_SAT_PORTAL_VIEW, orgId) && isSatPortalEnabled,
+    canViewInvoices: !isEmployeeOnly && hasPermission(Permission.INVOICE_READ, orgId) && hasCompanyAccess && !isEmissionReceptionDisabled,
+    canViewEmpresas: !isEmployeeOnly && hasPermission(Permission.COMPANY_READ, orgId) && !isProviderOnly && !isOrgCompaniesDisabled,
+    canShowEmissionFeature: !isEmployeeOnly && hasPermission(Permission.MODULE_EMISSION_VIEW, orgId) && isEmissionEnabled,
   };
 }
 
-function MainNavigation({ moduleFlags, orgId }: Readonly<{ moduleFlags: FiscalEntity['moduleFlags'], orgId?: string }>) {
+function MainNavigation({
+  moduleFlags,
+  orgId,
+  sessionIsEmployeeOnly = false
+}: Readonly<{
+  moduleFlags: FiscalEntity['moduleFlags']
+  orgId?: string
+  sessionIsEmployeeOnly?: boolean
+}>) {
   const pathname = usePathname();
   const { hasPermission } = usePermissions();
   
-  const perms = useNavigationPermissions(moduleFlags, orgId);
+  const perms = useNavigationPermissions(moduleFlags, orgId, sessionIsEmployeeOnly);
 
   return (
     <>
@@ -388,11 +423,21 @@ function MainNavigation({ moduleFlags, orgId }: Readonly<{ moduleFlags: FiscalEn
         <SubNavLinkItem href="/dashboard_recibidos/workpaper" icon={Table} title="Reporte de Egresos" />
       </StatefulNavCollapsible>
 
-      <StatefulNavCollapsible title="Nómina" icon={Receipt} show={perms.showPayroll}>
-        <SubNavLinkItem href="/dashboard/rh" icon={BarChart3} title="Tablero Recursos Humanos" isActive={pathname === '/dashboard/rh' || pathname.startsWith('/dashboard/rh/')} />
-        <SubNavLinkItem href="/dashboard/nomina/workpaper" icon={Table} title="Reporte de Nómina" />
-        <SubNavLinkItem href="/dashboard/nomina/fiscal" icon={Landmark} title="Tablero Contabilidad y Fiscal" isActive={pathname === '/dashboard/nomina/fiscal' || pathname.startsWith('/dashboard/nomina/fiscal/')} />
-        <SubNavLinkItem href="/dashboard/direccion" icon={Building2} title="Tablero RH Directivo" isActive={pathname === '/dashboard/direccion' || pathname.startsWith('/dashboard/direccion/')} />
+      <StatefulNavCollapsible title="Nómina" icon={Receipt} show={perms.showPayrollMenu} defaultOpen={perms.isEmployeeOnly}>
+        {perms.showCorporatePayroll && (
+          <>
+            <SubNavLinkItem href="/dashboard/rh" icon={BarChart3} title="Tablero Recursos Humanos" isActive={pathname === '/dashboard/rh' || pathname.startsWith('/dashboard/rh/')} />
+            <SubNavLinkItem href="/dashboard/nomina/workpaper" icon={Table} title="Reporte de Nómina" />
+            <SubNavLinkItem href="/dashboard/nomina/fiscal" icon={Landmark} title="Tablero Contabilidad y Fiscal" isActive={pathname === '/dashboard/nomina/fiscal' || pathname.startsWith('/dashboard/nomina/fiscal/')} />
+            <SubNavLinkItem href="/dashboard/direccion" icon={Building2} title="Tablero RH Directivo" isActive={pathname === '/dashboard/direccion' || pathname.startsWith('/dashboard/direccion/')} />
+          </>
+        )}
+        {perms.showPayrollDeliveryAudit && (
+          <SubNavLinkItem href="/dashboard/nomina/delivery-audit" icon={ClipboardList} title="Bitácora de Entrega de Recibos" isActive={pathname === '/dashboard/nomina/delivery-audit' || pathname.startsWith('/dashboard/nomina/delivery-audit/')} />
+        )}
+        {perms.showEmployeePortal && (
+          <SubNavLinkItem href="/employee/receipts" icon={FileText} title="Mis Recibos de Nómina" isActive={pathname === '/employee/receipts' || pathname.startsWith('/employee/receipts/')} />
+        )}
       </StatefulNavCollapsible>
 
       <StatefulNavCollapsible title="Proveedor" icon={Building2} show={perms.showProvider}>
@@ -695,7 +740,20 @@ function useSidebarState(session: Session | null, tenantState: TenantState | nul
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null)
   const [globalModuleFlags, setGlobalModuleFlags] = useState<FiscalEntity['moduleFlags']>(null)
 
+  const memberships = session?.user?.memberships ?? []
+  const sessionIsEmployeeOnly =
+    Boolean(session?.user) &&
+    session?.user?.systemRole !== 'SUPER_ADMIN' &&
+    memberships.length > 0 &&
+    memberships.every(m => m.isEmployeeOnly === true)
+  const resolvedOrgId = tenantState?.organizationId || memberships[0]?.organizationId
+
   const fetchTenantCompanies = useCallback(async (signal?: AbortSignal) => {
+    if (sessionIsEmployeeOnly) {
+      setFiscalEntities([])
+      setSelectedEntity(null)
+      return
+    }
     try {
       const companies = await fetchCompaniesApi(tenantState?.organizationId, signal);
       setFiscalEntities(companies);
@@ -718,24 +776,24 @@ function useSidebarState(session: Session | null, tenantState: TenantState | nul
       setFiscalEntities([]);
       setSelectedEntity(null);
     }
-  }, [tenantState]);
+  }, [tenantState, sessionIsEmployeeOnly]);
 
   useEffect(() => {
     const id = setTimeout(() => {
       setIsClient(true)
-      if (session?.user) {
+      if (session?.user && !sessionIsEmployeeOnly) {
         void fetchTenantCompanies()
       }
     }, 0)
     return () => clearTimeout(id)
-  }, [session?.user, fetchTenantCompanies])
+  }, [session?.user, sessionIsEmployeeOnly, fetchTenantCompanies])
 
   useEffect(() => {
     const controller = new AbortController()
     const loadFlags = async () => {
       try {
-        if (!tenantState?.organizationId) return
-        const flags = await fetchMemberFlags(tenantState.organizationId, controller.signal)
+        if (!resolvedOrgId) return
+        const flags = await fetchMemberFlags(resolvedOrgId, controller.signal)
         if (flags) {
           setGlobalModuleFlags(flags)
         }
@@ -747,7 +805,7 @@ function useSidebarState(session: Session | null, tenantState: TenantState | nul
     }
     void loadFlags()
     return () => controller.abort()
-  }, [tenantState?.organizationId])
+  }, [resolvedOrgId])
 
   useEffect(() => {
     if (selectedEntity) {
@@ -764,8 +822,8 @@ function useSidebarState(session: Session | null, tenantState: TenantState | nul
     const refreshModules = () => {
       (async () => {
         try {
-          if (!tenantState?.organizationId) return
-          const flags = await fetchMemberFlags(tenantState.organizationId)
+          if (!resolvedOrgId) return
+          const flags = await fetchMemberFlags(resolvedOrgId)
           if (flags) {
             setGlobalModuleFlags(flags)
           }
@@ -784,7 +842,7 @@ function useSidebarState(session: Session | null, tenantState: TenantState | nul
       document.removeEventListener('member-modules-changed', refreshModules)
       window.removeEventListener('focus', refreshCompanies)
     }
-  }, [tenantState?.organizationId, fetchTenantCompanies])
+  }, [resolvedOrgId, fetchTenantCompanies])
 
   useEffect(() => {
     let isMounted = true
@@ -815,7 +873,9 @@ function useSidebarState(session: Session | null, tenantState: TenantState | nul
     setSelectedEntity,
     isClient,
     avatarUrl,
-    globalModuleFlags
+    globalModuleFlags,
+    sessionIsEmployeeOnly,
+    resolvedOrgId
   }
 }
 
@@ -829,12 +889,26 @@ export function Sidebar({ isOpen, onToggle }: Readonly<SidebarProps>) {
     setSelectedEntity,
     isClient,
     avatarUrl,
-    globalModuleFlags
+    globalModuleFlags,
+    sessionIsEmployeeOnly,
+    resolvedOrgId
   } = useSidebarState(session, tenantState)
   
   const moduleFlags = selectedEntity?.isCustomRole && selectedEntity.moduleFlags 
     ? selectedEntity.moduleFlags 
     : globalModuleFlags
+
+  const isEmployeeOnly =
+    sessionIsEmployeeOnly ||
+    (
+      moduleFlags?.granularPermissions?.employeePortalReceipts === true &&
+      moduleFlags?.canViewEmission === false &&
+      moduleFlags?.canViewReception === false &&
+      moduleFlags?.canViewPayroll === false &&
+      moduleFlags?.canViewSatPortal === false &&
+      moduleFlags?.canViewMassDownloads === false &&
+      moduleFlags?.canManageOrg !== true
+    )
 
   if (!isClient) {
     return <SidebarSkeleton isOpen={isOpen} />
@@ -857,21 +931,37 @@ export function Sidebar({ isOpen, onToggle }: Readonly<SidebarProps>) {
       )}>
         <SidebarHeader onToggle={onToggle} />
 
-        <CompanySwitcher 
-          selectedEntity={selectedEntity} 
-          fiscalEntities={fiscalEntities} 
-          onSelect={setSelectedEntity} 
-        />
+        {!isEmployeeOnly && (
+          <CompanySwitcher 
+            selectedEntity={selectedEntity} 
+            fiscalEntities={fiscalEntities} 
+            onSelect={setSelectedEntity} 
+          />
+        )}
 
         <nav className="flex-1 space-y-1 p-4 overflow-y-auto">
-          {!canAccessOperationalFeatures() && (
-            <TenantNavigation />
-          )}
-          
-          {canAccessOperationalFeatures() && (
+          {isEmployeeOnly ? (
+            <MainNavigation
+              moduleFlags={moduleFlags}
+              orgId={resolvedOrgId}
+              sessionIsEmployeeOnly={sessionIsEmployeeOnly}
+            />
+          ) : (
             <>
-              <MainNavigation moduleFlags={moduleFlags} orgId={tenantState?.organizationId} />
-              <AdminNavigation orgId={tenantState?.organizationId} />
+              {!canAccessOperationalFeatures() && (
+                <TenantNavigation />
+              )}
+              
+              {canAccessOperationalFeatures() && (
+                <>
+                  <MainNavigation
+                    moduleFlags={moduleFlags}
+                    orgId={resolvedOrgId}
+                    sessionIsEmployeeOnly={sessionIsEmployeeOnly}
+                  />
+                  <AdminNavigation orgId={resolvedOrgId} />
+                </>
+              )}
             </>
           )}
         </nav>

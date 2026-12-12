@@ -209,6 +209,110 @@
         }
       ],
       "response": []
+    },
+    {
+      "name": "4. Alta Individual Empleado",
+      "request": {
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{accessToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"user\": {\n    \"correo\": \"empleado.demo@miempresa.com\",\n    \"nombre_usuario\": \"Juan Perez Lopez\",\n    \"rol_empresa\": \"Empleado\",\n    \"empresas\": [\"AAA010101AAA\"],\n    \"rfc_empleado\": \"PELJ880512HT4\",\n    \"nombre_empleado\": \"Juan Perez Lopez\",\n    \"externalId\": \"ERP-EMP-001\"\n  }\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/external/users",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "external",
+            "users"
+          ]
+        },
+        "description": "Da de alta un Empleado con rol automatico 'Empleado' y acceso exclusivo al Portal de Recibos de Nomina. Requiere correo corporativo (bloquea gmail/hotmail/outlook/yahoo), empresas (RFC de la empresa emisora igual que en Proveedor) y rfc_empleado de persona fisica (13 caracteres). Envia correo de invitacion para generar su contrasena."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 201', function () {",
+              "  pm.response.to.have.status(201)",
+              "})"
+            ]
+          }
+        }
+      ],
+      "response": []
+    },
+    {
+      "name": "5. Alta Masiva Empleados",
+      "request": {
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{accessToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"users\": [\n    {\n      \"correo\": \"empleado1@miempresa.com\",\n      \"nombre_usuario\": \"Maria Lopez Perez\",\n      \"rol_empresa\": \"Empleado\",\n      \"empresas\": [\"AAA010101AAA\"],\n      \"rfc_empleado\": \"LOPM900101AB1\",\n      \"nombre_empleado\": \"Maria Lopez Perez\",\n      \"externalId\": \"ERP-EMP-002\"\n    },\n    {\n      \"correo\": \"empleado2@miempresa.com\",\n      \"nombre_usuario\": \"Carlos Ruiz Sanchez\",\n      \"rol_empresa\": \"Empleado\",\n      \"empresas\": [\"AAA010101AAA\"],\n      \"rfc_empleado\": \"RUSC890315XY2\",\n      \"nombre_empleado\": \"Carlos Ruiz Sanchez\",\n      \"externalId\": \"ERP-EMP-003\"\n    }\n  ]\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/external/users",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "external",
+            "users"
+          ]
+        },
+        "description": "Alta masiva de empleados con rol automatico 'Empleado'. Cada registro exige correo corporativo, empresas y rfc_empleado (13 caracteres), envia correo de invitacion y otorga acceso unicamente a sus propios recibos de nomina."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 201', function () {",
+              "  pm.response.to.have.status(201)",
+              "})"
+            ]
+          }
+        }
+      ],
+      "response": []
     }
   ]
 }

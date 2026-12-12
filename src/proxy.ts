@@ -50,22 +50,68 @@ function isAuthNextAuthInternalPath(pathname: string): boolean {
   )
 }
 
+function isEmployeeBlockedPagePath(pathname: string): boolean {
+  return (
+    pathname.startsWith("/dashboard") ||
+    pathname.startsWith("/admin") ||
+    pathname.startsWith("/provider") ||
+    pathname.startsWith("/mass-downloads") ||
+    pathname.startsWith("/invoices") ||
+    pathname.startsWith("/sat_cfdis") ||
+    pathname.startsWith("/companies") ||
+    pathname.startsWith("/tenant") ||
+    pathname.startsWith("/settings") ||
+    pathname.startsWith("/preferences")
+  )
+}
+
+function isEmployeeAllowedApiPath(pathname: string): boolean {
+  return (
+    pathname.startsWith("/api/auth") ||
+    pathname.startsWith("/api/employee") ||
+    pathname.startsWith("/api/user/member") ||
+    pathname.startsWith("/api/user/profile") ||
+    pathname.startsWith("/api/tenant/status")
+  )
+}
+
 function onRequest(req: NextRequestWithAuth) {
   const isLoggedIn = !!req.auth
-  const isOnDashboard = req.nextUrl.pathname.startsWith("/dashboard")
-  const isOnAdmin = req.nextUrl.pathname.startsWith("/admin")
-  const isOnApi = req.nextUrl.pathname.startsWith("/api")
+  const pathname = req.nextUrl.pathname
+  const isOnDashboard = pathname.startsWith("/dashboard")
+  const isOnAdmin = pathname.startsWith("/admin")
+  const isOnEmployee = pathname.startsWith("/employee")
+  const isOnApi = pathname.startsWith("/api")
   const isMachineToMachineApi =
-    req.nextUrl.pathname.startsWith("/api/oauth/token") ||
-    req.nextUrl.pathname.startsWith("/api/external/users") ||
-    req.nextUrl.pathname.startsWith("/api/external/provider-payments") ||
-    req.nextUrl.pathname.startsWith("/api/external/cfdi-import")
+    pathname.startsWith("/api/oauth/token") ||
+    pathname.startsWith("/api/external/users") ||
+    pathname.startsWith("/api/external/provider-payments") ||
+    pathname.startsWith("/api/external/cfdi-import")
+
+  const sessionUser = req.auth?.user as {
+    systemRole?: string
+    memberships?: Array<{
+      role?: string
+      canManageOrg?: boolean
+      canManageUsers?: boolean
+      canManageRoles?: boolean
+      isEmployeeOnly?: boolean
+      hasEmployeePortal?: boolean
+    }>
+  } | undefined
+
+  const memberships = sessionUser?.memberships ?? []
+  const isEmployeeOnlyUser =
+    isLoggedIn &&
+    sessionUser?.systemRole !== "SUPER_ADMIN" &&
+    memberships.length > 0 &&
+    memberships.every(m => m.isEmployeeOnly === true)
 
   if (isOnApi) {
-    if (req.nextUrl.pathname.startsWith("/api/auth")) {
+    if (pathname.startsWith("/api/auth")) {
       return withSecurityHeaders(NextResponse.next())
     }
-    if (req.nextUrl.pathname.startsWith("/api/cfdi/timbrar")) {
+    if (pathname.startsWith("/api/cfdi/timbrar")) {
       return withSecurityHeaders(NextResponse.next())
     }
     if (isMachineToMachineApi) {
@@ -77,21 +123,25 @@ function onRequest(req: NextRequestWithAuth) {
     if (!isLoggedIn && !isServiceToken) {
       return withSecurityHeaders(NextResponse.json({ error: "Unauthorized" }, { status: 401 }))
     }
+    if (isEmployeeOnlyUser && !isEmployeeAllowedApiPath(pathname)) {
+      return withSecurityHeaders(
+        NextResponse.json({ error: "Acceso restringido al Portal de Empleados" }, { status: 403 })
+      )
+    }
+  }
+
+  if (isOnEmployee && !isLoggedIn) {
+    return withSecurityHeaders(NextResponse.redirect(new URL("/auth/signin", req.nextUrl)))
+  }
+
+  if (isEmployeeOnlyUser && isEmployeeBlockedPagePath(pathname)) {
+    return withSecurityHeaders(NextResponse.redirect(new URL("/employee/receipts", req.nextUrl)))
   }
 
   if (isOnAdmin) {
     if (!isLoggedIn) {
       return withSecurityHeaders(NextResponse.redirect(new URL("/auth/signin", req.nextUrl)))
     }
-    const sessionUser = req.auth?.user as {
-      systemRole?: string
-      memberships?: Array<{
-        role?: string
-        canManageOrg?: boolean
-        canManageUsers?: boolean
-        canManageRoles?: boolean
-      }>
-    } | undefined
     const userRole = sessionUser?.systemRole
     const hasOrgAdminAccess = Boolean(
       sessionUser?.memberships?.some(

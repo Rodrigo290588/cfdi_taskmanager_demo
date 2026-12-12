@@ -8,6 +8,11 @@ import { rateLimitByUserId, RateLimitError } from '@/lib/rate-limit'
 import { SAT_SECURITY_HEADERS } from '@/lib/sat-gate-helpers'
 import { getRealClientIp } from '@/lib/security'
 import { ManualActivationError, provisionUserWithManualCode } from '@/lib/user-invitation-service'
+import {
+  isEmployeeRoleName,
+  validateCorporateEmployeeEmail,
+  validateEmployeeRfc
+} from '@/lib/employee-validation'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -21,6 +26,8 @@ const manualActivationSchema = z.object({
   companyIds: z.array(z.string().trim().min(1)).optional().default([]),
   providerRfc: z.string().trim().optional(),
   providerName: z.string().trim().optional(),
+  employeeRfc: z.string().trim().optional(),
+  employeeName: z.string().trim().optional(),
   ttlMinutes: z.number().int().min(10).max(60).optional(),
   orgId: z.string().trim().optional()
 }).strict()
@@ -62,6 +69,8 @@ export async function POST(request: NextRequest) {
       companyIds,
       providerRfc,
       providerName,
+      employeeRfc,
+      employeeName,
       ttlMinutes,
       orgId
     } = validatedData
@@ -140,6 +149,24 @@ export async function POST(request: NextRequest) {
           )
         }
       }
+
+      const isEmployee = isEmployeeRoleName(targetCustomRole?.name) || isEmployeeRoleName(roleId)
+      if (isEmployee) {
+        const emailCheck = validateCorporateEmployeeEmail(email)
+        if (!emailCheck.ok) {
+          return NextResponse.json(
+            { error: emailCheck.error },
+            { status: 400, headers: baseHeaders }
+          )
+        }
+        const rfcCheck = validateEmployeeRfc(employeeRfc || '')
+        if (!rfcCheck.ok) {
+          return NextResponse.json(
+            { error: rfcCheck.error },
+            { status: 400, headers: baseHeaders }
+          )
+        }
+      }
     }
 
     if (uniqueCompanyIds.length > 0) {
@@ -164,6 +191,8 @@ export async function POST(request: NextRequest) {
       companyIds: uniqueCompanyIds,
       providerRfc: providerRfc ? providerRfc.toUpperCase() : undefined,
       providerName,
+      employeeRfc: employeeRfc ? employeeRfc.toUpperCase() : undefined,
+      employeeName: employeeName || name,
       ttlMinutes
     })
 

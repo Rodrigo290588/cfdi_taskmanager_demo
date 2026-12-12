@@ -3,6 +3,17 @@ import { auth } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import crypto from 'crypto'
 import { sendInvitationEmail } from '@/lib/mail'
+import {
+  isEmployeeRoleName,
+  validateCorporateEmployeeEmail,
+  validateEmployeeName,
+  validateEmployeeRfc
+} from '@/lib/employee-validation'
+import {
+  EMPLOYEE_DEFAULT_GRANULAR_PERMISSIONS,
+  EMPLOYEE_MEMBER_FLAGS,
+  ensureEmployeeRoleForOrganization
+} from '@/lib/employee-role'
 
 // 2. Prevención de CSV Injection (Sanitización)
 const sanitizeCSV = (str: string) => {
@@ -20,9 +31,12 @@ interface ValidUserInvite {
   systemRole: 'ADMIN' | 'AUDITOR' | 'VIEWER'
   customRoleId: string | null
   isProvider: boolean
+  isEmployee: boolean
   companyIds: string[]
   providerRfc: string | null
   providerName: string | null
+  employeeRfc: string | null
+  employeeName: string | null
   existingUser: { id: string; name: string | null } | null
 }
 
@@ -48,6 +62,7 @@ function resolveRole(
   let systemRole: 'ADMIN' | 'AUDITOR' | 'VIEWER' = 'VIEWER'
   let customRoleId: string | null = null
   let isProvider = false
+  let isEmployee = false
   let errorMsg: string | null = null
 
   const roleNameLower = roleName.toLowerCase()
@@ -62,12 +77,13 @@ function resolveRole(
     if (foundCustomRole) {
       customRoleId = foundCustomRole.id
       if (foundCustomRole.name.toLowerCase().includes('proveedor')) isProvider = true
+      if (isEmployeeRoleName(foundCustomRole.name)) isEmployee = true
     } else {
       errorMsg = `El rol "${roleName}" no existe en la organización`
     }
   }
 
-  return { systemRole, customRoleId, isProvider, errorMsg }
+  return { systemRole, customRoleId, isProvider, isEmployee, errorMsg }
 }
 
 async function validateUserExistence(email: string, membershipOrgId: string) {
@@ -103,12 +119,12 @@ async function parseLineColumns(
   companies: Array<{ id: string; rfc: string }>,
   membershipOrgId: string
 ): Promise<{ error?: { rowNumber: number; message: string }; invite?: ValidUserInvite }> {
-  const email = cols[0]
+  const email = cols[0].toLowerCase()
   const name = cols[1]
   const roleName = cols[2]
   const companyRfcs = cols[3] ? cols[3].split(',').map(r => sanitizeCSV(r)).filter(r => r.length > 0) : []
-  const providerRfc = cols[4] || ''
-  const providerName = cols[5] || ''
+  const fifthColumnRfc = cols[4] || ''
+  const sixthColumnName = cols[5] || ''
 
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return { error: { rowNumber, message: 'Formato de correo electrónico inválido' } }
@@ -118,10 +134,58 @@ async function parseLineColumns(
     return { error: { rowNumber, message: 'El nombre debe tener al menos 2 caracteres' } }
   }
 
-  const { systemRole, customRoleId, isProvider, errorMsg } = resolveRole(roleName, customRoles)
+  const { systemRole, customRoleId, isProvider, isEmployee, errorMsg } = resolveRole(roleName, customRoles)
   if (errorMsg) return { error: { rowNumber, message: errorMsg } }
 
-  const providerError = await validateProviderInfo(isProvider, providerRfc, providerName, companyRfcs)
+  if (isEmployee) {
+    const emailCheck = validateCorporateEmployeeEmail(email)
+    if (!emailCheck.ok) {
+      return { error: { rowNumber, message: emailCheck.error } }
+    }
+    const rfcCheck = validateEmployeeRfc(fifthColumnRfc)
+    if (!rfcCheck.ok) {
+      return {
+        error: {
+          rowNumber,
+          message: 'El RFC del empleado (columna 5) es obligatorio y debe ser un RFC de persona física válido (13 caracteres)'
+        }
+      }
+    }
+    const empNameCheck = validateEmployeeName(sixthColumnName)
+    if (!empNameCheck.ok) {
+      return {
+        error: {
+          rowNumber,
+          message: 'El nombre del empleado (columna 6) es obligatorio y debe tener al menos 2 caracteres'
+        }
+      }
+    }
+
+    const { companyIds, errorMsg: companyError } = resolveCompanyIds(companyRfcs, companies)
+    if (companyError) return { error: { rowNumber, message: companyError } }
+
+    const { errorMsg: userError, existingUser } = await validateUserExistence(email, membershipOrgId)
+    if (userError) return { error: { rowNumber, message: userError } }
+
+    return {
+      invite: {
+        email,
+        name,
+        systemRole,
+        customRoleId,
+        isProvider: false,
+        isEmployee: true,
+        companyIds,
+        providerRfc: null,
+        providerName: null,
+        employeeRfc: rfcCheck.normalizedRfc,
+        employeeName: empNameCheck.normalizedName,
+        existingUser
+      }
+    }
+  }
+
+  const providerError = await validateProviderInfo(isProvider, fifthColumnRfc, sixthColumnName, companyRfcs)
   if (providerError) return { error: { rowNumber, message: providerError } }
 
   const { companyIds, errorMsg: companyError } = resolveCompanyIds(companyRfcs, companies)
@@ -132,9 +196,11 @@ async function parseLineColumns(
 
   return {
     invite: {
-      email, name, systemRole, customRoleId, isProvider, companyIds,
-      providerRfc: isProvider ? providerRfc.toUpperCase() : null,
-      providerName: isProvider ? providerName : null,
+      email, name, systemRole, customRoleId, isProvider, isEmployee: false, companyIds,
+      providerRfc: isProvider ? fifthColumnRfc.toUpperCase() : null,
+      providerName: isProvider ? sixthColumnName : null,
+      employeeRfc: null,
+      employeeName: null,
       existingUser
     }
   }
@@ -229,6 +295,14 @@ async function insertValidUsers(
           invitationExpiresAt: expiresAt,
           providerRfc: invite.providerRfc,
           providerName: invite.providerName,
+          employeeRfc: invite.employeeRfc,
+          employeeName: invite.employeeName,
+          ...(invite.isEmployee
+            ? {
+                ...EMPLOYEE_MEMBER_FLAGS,
+                granularPermissions: { ...EMPLOYEE_DEFAULT_GRANULAR_PERMISSIONS }
+              }
+            : {})
         }
       })
 
@@ -260,6 +334,8 @@ async function insertValidUsers(
 }
 
 async function getContextData(organizationId: string) {
+  await ensureEmployeeRoleForOrganization(organizationId)
+
   const customRoles = await prisma.customRole.findMany({
     where: { organizationId }
   })

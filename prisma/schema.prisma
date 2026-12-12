@@ -110,6 +110,7 @@ model Organization {
   satCredentials                     SatCredential[]
   downloadRoutines                   DownloadRoutine[]
   downloadLogs                       DownloadLog[]
+  payrollDeliveryLogs                PayrollReceiptDeliveryLog[]
   users                              User?                              @relation(fields: [ownerId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@index([onboardingCompleted])
@@ -199,12 +200,16 @@ model Member {
   providerUploadBlockedAt       DateTime?              @map("provider_upload_blocked_at")
   providerUploadBlockedReason   String?                @map("provider_upload_blocked_reason")
   providerUploadBlockedBySystem Boolean                @default(false) @map("provider_upload_blocked_by_system")
+  employeeRfc                   String?                @map("employee_rfc")
+  employeeName                  String?                @map("employee_name")
+  payrollDeliveryLogs           PayrollReceiptDeliveryLog[]
 
   @@unique([userId, organizationId])
   @@index([invitationTokenHash])
   @@index([activationCodeHash])
   @@index([status])
   @@index([organizationId, providerRfc])
+  @@index([organizationId, employeeRfc], map: "members_org_employee_rfc_idx")
   @@index([providerUploadBlockedBySystem])
   @@map("members")
 }
@@ -1357,9 +1362,11 @@ model PayrollReceipt {
   otrosPagos              PayrollOtroPago[]
   subsidioAlEmpleo        PayrollSubsidioAlEmpleo?
   incapacidades           PayrollIncapacidad[]
+  payrollDeliveryLogs     PayrollReceiptDeliveryLog[]
 
   @@index([organizationId, companyId, fechaPago, departamento], map: "payroll_receipts_org_company_date_dept_idx")
   @@index([organizationId, fiscalEntityId, tipoNomina, fechaPago], map: "payroll_receipts_org_entity_tipo_date_idx")
+  @@index([organizationId, fechaPago], map: "payroll_receipts_org_fecha_pago_idx")
   @@index([companyId, fechaEmision, fechaPago], map: "payroll_receipts_company_emision_pago_idx")
   @@index([departamento, fechaPago], map: "payroll_receipts_dept_date_idx")
   @@map("payroll_receipts")
@@ -1552,4 +1559,45 @@ model PayrollIncapacidad {
   @@index([payrollReceiptId, tipoIncapacidad], map: "payroll_incapacidad_receipt_tipo_idx")
   @@index([tipoIncapacidad], map: "payroll_incapacidad_tipo_idx")
   @@map("payroll_incapacidades")
+}
+
+enum PayrollDeliveryAction {
+  VIEW_DETAIL
+  DOWNLOAD_XML
+  DOWNLOAD_PDF
+  DOWNLOAD_ZIP
+}
+
+model PayrollReceiptDeliveryLog {
+  id                String                @id @default(cuid())
+  organizationId    String                @map("organization_id")
+  companyId         String?               @map("company_id")
+  issuerRfc         String?               @map("issuer_rfc")
+  payrollReceiptId  String?               @map("payroll_receipt_id")
+  uuid              String?
+  employeeUserId    String                @map("employee_user_id")
+  employeeMemberId  String                @map("employee_member_id")
+  employeeEmail     String                @map("employee_email")
+  employeeRfc       String                @map("employee_rfc")
+  action            PayrollDeliveryAction
+  format            String
+  satStatusSnapshot String?               @map("sat_status_snapshot")
+  receiptCount      Int                   @default(1) @map("receipt_count")
+  periodLabel       String?               @map("period_label")
+  ipAddress         String?               @map("ip_address")
+  userAgent         String?               @map("user_agent")
+  metadata          Json?
+  createdAt         DateTime              @default(now()) @map("created_at")
+
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  employeeMember Member          @relation(fields: [employeeMemberId], references: [id], onDelete: Cascade)
+  payrollReceipt PayrollReceipt? @relation(fields: [payrollReceiptId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt], map: "payroll_delivery_logs_org_created_idx")
+  @@index([organizationId, employeeRfc, createdAt], map: "payroll_delivery_logs_org_rfc_created_idx")
+  @@index([organizationId, issuerRfc, createdAt], map: "payroll_delivery_logs_org_issuer_rfc_created_idx")
+  @@index([organizationId, uuid, createdAt], map: "payroll_delivery_logs_org_uuid_created_idx")
+  @@index([employeeMemberId, createdAt], map: "payroll_delivery_logs_member_created_idx")
+  @@index([organizationId, action, createdAt], map: "payroll_delivery_logs_org_action_created_idx")
+  @@map("payroll_receipt_delivery_logs")
 }

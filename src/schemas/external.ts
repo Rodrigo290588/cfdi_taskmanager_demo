@@ -1,4 +1,9 @@
 import { z } from 'zod'
+import {
+  EMPLOYEE_RFC_PERSONA_FISICA_REGEX,
+  isCorporateEmail,
+  isEmployeeRoleName
+} from '@/lib/employee-validation'
 
 export const RFC_STRICT_REGEX_SAT = /^[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}$/i
 
@@ -32,6 +37,8 @@ export const M2MSafeFieldWhiteList = new Set([
   'empresas',
   'rfc_proveedor',
   'nombre_proveedor',
+  'rfc_empleado',
+  'nombre_empleado',
   'externalId',
   'uuid',
   'estatus_pago',
@@ -148,12 +155,39 @@ export const ExternalUserSingleSchema = z.strictObject({
   correo: z.string().trim().min(5).max(EXTERNAL_EMAIL_MAX_LEN).regex(EMAIL_RFC5322_REGEX, 'Correo inválido (RFC5322)'),
   nombre_usuario: z.string().trim().min(1).max(128).regex(EXTERNAL_USERNAME_REGEX, 'Nombre usuario debe ser alfanumérico unicode'),
   rol_empresa: z.string().trim().min(1).max(64),
-  empresas: z.array(z.string().trim().min(12).max(13).regex(RFC_STRICT_REGEX_SAT, 'Cada empresa debe ser RFC mexicano 12-13 chars')).min(1).max(200),
+  empresas: z.array(z.string().trim().min(12).max(13).regex(RFC_STRICT_REGEX_SAT, 'Cada empresa debe ser RFC mexicano 12-13 chars')).min(1, 'Debes enviar al menos una empresa').max(200),
   rfc_proveedor: z.string().trim().min(12).max(13).regex(RFC_STRICT_REGEX_SAT, 'RFC proveedor inválido').optional(),
   nombre_proveedor: z.string().trim().min(1).max(255).optional(),
+  rfc_empleado: z.string().trim().length(13, 'El RFC del empleado debe tener 13 caracteres').regex(EMPLOYEE_RFC_PERSONA_FISICA_REGEX, 'RFC empleado inválido').optional(),
+  nombre_empleado: z.string().trim().min(2).max(255).optional(),
   externalId: z.string().trim().min(1).max(191).optional()
 }).strict().superRefine((d, ctx) => {
   const isProvider = d.rol_empresa.trim().toLowerCase() === 'proveedor'
+  const isEmployee = isEmployeeRoleName(d.rol_empresa)
+
+  if (isEmployee) {
+    if (!d.rfc_empleado) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['rfc_empleado'], message: 'rfc_empleado obligatorio para rol empleado' })
+    }
+    if (!isCorporateEmail(d.correo)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['correo'], message: 'El correo del empleado debe ser corporativo (no comercial)' })
+    }
+    if (typeof d.rfc_proveedor !== 'undefined') {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['rfc_proveedor'], message: 'rfc_proveedor solo permitido con rol proveedor' })
+    }
+    if (typeof d.nombre_proveedor !== 'undefined') {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['nombre_proveedor'], message: 'nombre_proveedor solo permitido con rol proveedor' })
+    }
+    return
+  }
+
+  if (typeof d.rfc_empleado !== 'undefined') {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['rfc_empleado'], message: 'rfc_empleado solo permitido con rol empleado' })
+  }
+  if (typeof d.nombre_empleado !== 'undefined') {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['nombre_empleado'], message: 'nombre_empleado solo permitido con rol empleado' })
+  }
+
   if (isProvider) {
     if (!d.rfc_proveedor) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['rfc_proveedor'], message: 'rfc_proveedor obligatorio para rol proveedor' })
     if (!d.nombre_proveedor) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['nombre_proveedor'], message: 'nombre_proveedor obligatorio para rol proveedor' })

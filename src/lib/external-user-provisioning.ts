@@ -2,6 +2,14 @@ import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { createAuditEntry } from '@/lib/audit'
 import { inviteUserToOrganization } from '@/lib/user-invitation-service'
+import {
+  EMPLOYEE_RFC_PERSONA_FISICA_REGEX,
+  isCorporateEmail,
+  isEmployeeRoleName,
+  validateCorporateEmployeeEmail,
+  validateEmployeeRfc
+} from '@/lib/employee-validation'
+import { ensureEmployeeRoleForOrganization } from '@/lib/employee-role'
 
 const usernameRegex = /^[\p{L}\p{N}]+(?:[ _-][\p{L}\p{N}]+)*$/u
 const mexicanRfcRegex = /^([A-ZÑ&]{3,4})\d{6}([A-Z0-9]{3})$/i
@@ -31,9 +39,62 @@ export function createExternalUserSchema(validRoles: string[]) {
       .regex(mexicanRfcRegex, 'El RFC del proveedor debe ser un RFC mexicano válido')
       .optional(),
     nombre_proveedor: z.string().min(1, 'El nombre del proveedor es obligatorio').optional(),
+    rfc_empleado: z
+      .string()
+      .regex(EMPLOYEE_RFC_PERSONA_FISICA_REGEX, 'El RFC del empleado debe tener 13 caracteres')
+      .optional(),
+    nombre_empleado: z.string().min(2, 'El nombre del empleado debe tener al menos 2 caracteres').optional(),
     externalId: z.string().optional()
   }).superRefine((data, ctx) => {
     const isProviderRole = data.rol_empresa.trim().toLowerCase() === 'proveedor'
+    const isEmployeeRole = isEmployeeRoleName(data.rol_empresa)
+
+    if (isEmployeeRole) {
+      if (!data.rfc_empleado) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['rfc_empleado'],
+          message: 'El RFC del empleado es obligatorio cuando el rol es Empleado'
+        })
+      }
+      if (!isCorporateEmail(data.correo)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['correo'],
+          message: 'El correo del empleado debe ser corporativo (no comercial)'
+        })
+      }
+      if (typeof data.rfc_proveedor !== 'undefined') {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['rfc_proveedor'],
+          message: 'El campo rfc_proveedor no está permitido cuando el rol es Empleado'
+        })
+      }
+      if (typeof data.nombre_proveedor !== 'undefined') {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['nombre_proveedor'],
+          message: 'El campo nombre_proveedor no está permitido cuando el rol es Empleado'
+        })
+      }
+      return
+    }
+
+    if (typeof data.rfc_empleado !== 'undefined') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['rfc_empleado'],
+        message: 'El campo rfc_empleado solo está permitido cuando el rol es Empleado'
+      })
+    }
+    if (typeof data.nombre_empleado !== 'undefined') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['nombre_empleado'],
+        message: 'El campo nombre_empleado solo está permitido cuando el rol es Empleado'
+      })
+    }
 
     if (isProviderRole) {
       if (!data.rfc_proveedor) {
@@ -101,6 +162,8 @@ export async function provisionExternalUsers(params: {
     throw new Error('La organización no tiene un propietario configurado')
   }
 
+  const employeeRole = await ensureEmployeeRoleForOrganization(organizationId)
+
   const customRoles = await prisma.customRole.findMany({
     where: { organizationId }
   })
@@ -129,14 +192,17 @@ export async function provisionExternalUsers(params: {
   for (const user of users) {
     try {
       const systemRole = normalizeSystemRole(user.rol_empresa) || 'VIEWER'
-      const customRole = normalizeSystemRole(user.rol_empresa)
-        ? null
-        : customRoles.find(role =>
-            role.id === user.rol_empresa ||
-            role.name.toLowerCase() === user.rol_empresa.trim().toLowerCase()
-          )
+      const isEmployee = isEmployeeRoleName(user.rol_empresa)
+      const customRole = isEmployee
+        ? employeeRole
+        : normalizeSystemRole(user.rol_empresa)
+          ? null
+          : customRoles.find(role =>
+              role.id === user.rol_empresa ||
+              role.name.toLowerCase() === user.rol_empresa.trim().toLowerCase()
+            )
 
-      if (!normalizeSystemRole(user.rol_empresa) && !customRole) {
+      if (!isEmployee && !normalizeSystemRole(user.rol_empresa) && !customRole) {
         results.push({
           email: user.correo,
           externalId: user.externalId,
@@ -144,6 +210,34 @@ export async function provisionExternalUsers(params: {
           message: `El rol "${user.rol_empresa}" no existe en la organización`
         })
         continue
+      }
+
+      let normalizedEmployeeRfc: string | undefined
+      let normalizedEmployeeName: string | undefined
+
+      if (isEmployee) {
+        const emailCheck = validateCorporateEmployeeEmail(user.correo)
+        if (!emailCheck.ok) {
+          results.push({
+            email: user.correo,
+            externalId: user.externalId,
+            status: 'rejected',
+            message: emailCheck.error
+          })
+          continue
+        }
+        const rfcCheck = validateEmployeeRfc(user.rfc_empleado || '')
+        if (!rfcCheck.ok) {
+          results.push({
+            email: user.correo,
+            externalId: user.externalId,
+            status: 'rejected',
+            message: rfcCheck.error
+          })
+          continue
+        }
+        normalizedEmployeeRfc = rfcCheck.normalizedRfc
+        normalizedEmployeeName = (user.nombre_empleado || user.nombre_usuario).trim()
       }
 
       const isProvider = user.rol_empresa.trim().toLowerCase() === 'proveedor' || !!customRole?.name.toLowerCase().includes('proveedor')
@@ -216,6 +310,16 @@ export async function provisionExternalUsers(params: {
         continue
       }
 
+      if (isEmployee && normalizedCompanyIds.length === 0) {
+        results.push({
+          email: user.correo,
+          externalId: user.externalId,
+          status: 'rejected',
+          message: 'Debes asignar al menos una empresa al empleado'
+        })
+        continue
+      }
+
       const invalidCompanyId = normalizedCompanyIds.find(companyId => !companies.some(company => company.id === companyId))
 
       if (invalidCompanyId) {
@@ -259,7 +363,9 @@ export async function provisionExternalUsers(params: {
         roleId: customRole?.id || systemRole,
         companyIds: normalizedCompanyIds,
         providerRfc: user.rfc_proveedor,
-        providerName: user.nombre_proveedor
+        providerName: user.nombre_proveedor,
+        employeeRfc: normalizedEmployeeRfc,
+        employeeName: normalizedEmployeeName
       })
 
       await createAuditEntry({
@@ -277,7 +383,8 @@ export async function provisionExternalUsers(params: {
           rol_empresa: user.rol_empresa,
           empresas: user.empresas,
           externalId: user.externalId,
-          providerDataIncluded: !!(user.rfc_proveedor || user.nombre_proveedor)
+          providerDataIncluded: !!(user.rfc_proveedor || user.nombre_proveedor),
+          employeeDataIncluded: isEmployee
         }
       })
 

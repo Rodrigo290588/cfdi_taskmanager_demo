@@ -230,7 +230,65 @@ const renderHorasExtra = (horasExtraArray: RecordUnknown[]) => {
   `;
 };
 
-export const generateTemplateNominaHtml = ({ cfdiData, qrCodeDataUrl, isCancelled }: InvoiceTemplateProps): string => {
+const renderJubilacionPensionRetiro = (percepcionesNode: RecordUnknown) => {
+  const jub = (percepcionesNode['nomina12:JubilacionPensionRetiro'] || get(percepcionesNode, 'JubilacionPensionRetiro')) as RecordUnknown | undefined;
+  if (!jub) return '';
+
+  return `
+    <div class="section-title mt-2">JUBILACIÓN, PENSIÓN O RETIRO</div>
+    <table>
+      <thead>
+        <tr>
+          <th>Total Una Exhibición</th>
+          <th>Total Parcialidad</th>
+          <th>Monto Diario</th>
+          <th>Ingreso Acumulable</th>
+          <th>Ingreso No Acumulable</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="text-right">${formatCurrency(jub['@_TotalUnaExhibicion'])}</td>
+          <td class="text-right">${formatCurrency(jub['@_TotalParcialidad'])}</td>
+          <td class="text-right">${formatCurrency(jub['@_MontoDiario'])}</td>
+          <td class="text-right">${formatCurrency(jub['@_IngresoAcumulable'])}</td>
+          <td class="text-right">${formatCurrency(jub['@_IngresoNoAcumulable'])}</td>
+        </tr>
+      </tbody>
+    </table>
+  `;
+};
+
+const renderSeparacionIndemnizacion = (percepcionesNode: RecordUnknown) => {
+  const sep = (percepcionesNode['nomina12:SeparacionIndemnizacion'] || get(percepcionesNode, 'SeparacionIndemnizacion')) as RecordUnknown | undefined;
+  if (!sep) return '';
+
+  return `
+    <div class="section-title mt-2">SEPARACIÓN E INDEMNIZACIÓN</div>
+    <table>
+      <thead>
+        <tr>
+          <th>Total Pagado</th>
+          <th>Años de Servicio</th>
+          <th>Último Sueldo Mens. Ord.</th>
+          <th>Ingreso Acumulable</th>
+          <th>Ingreso No Acumulable</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="text-right">${formatCurrency(sep['@_TotalPagado'])}</td>
+          <td class="text-center">${safeString(sep['@_NumAñosServicio'])}</td>
+          <td class="text-right">${formatCurrency(sep['@_UltimoSueldoMensOrd'])}</td>
+          <td class="text-right">${formatCurrency(sep['@_IngresoAcumulable'])}</td>
+          <td class="text-right">${formatCurrency(sep['@_IngresoNoAcumulable'])}</td>
+        </tr>
+      </tbody>
+    </table>
+  `;
+};
+
+export const generateTemplateNominaHtml = ({ cfdiData, qrCodeDataUrl, isCancelled, cancellationInfo }: InvoiceTemplateProps): string => {
   const comprobante = (cfdiData['cfdi:Comprobante'] || cfdiData['Comprobante'] || {}) as RecordUnknown;
   const emisor = (comprobante['cfdi:Emisor'] || get(comprobante, 'Emisor') || {}) as RecordUnknown;
   const receptor = (comprobante['cfdi:Receptor'] || get(comprobante, 'Receptor') || {}) as RecordUnknown;
@@ -257,17 +315,39 @@ export const generateTemplateNominaHtml = ({ cfdiData, qrCodeDataUrl, isCancelle
   const incapacidadesNode = (nomina['nomina12:Incapacidades'] || get(nomina, 'Incapacidades') || {}) as RecordUnknown;
   const incapacidadesArray = normalizeArray(incapacidadesNode['nomina12:Incapacidad'] || get(incapacidadesNode, 'Incapacidad'));
 
-  const horasExtraArray = normalizeArray(receptorNomina['nomina12:HorasExtra'] || get(receptorNomina, 'HorasExtra'));
+  const horasExtraFromPercepciones = percepcionesArray.flatMap(p =>
+    normalizeArray(p['nomina12:HorasExtra'] || get(p, 'HorasExtra'))
+  );
+  const horasExtraFromReceptor = normalizeArray(receptorNomina['nomina12:HorasExtra'] || get(receptorNomina, 'HorasExtra'));
+  const horasExtraArray = horasExtraFromPercepciones.length > 0 ? horasExtraFromPercepciones : horasExtraFromReceptor;
+
+  const relacionadosContainers = normalizeArray(comprobante['cfdi:CfdiRelacionados'] || get(comprobante, 'CfdiRelacionados'));
+  const xmlRelatedUuids = relacionadosContainers.flatMap(rel => {
+    const tipo = safeString(rel['@_TipoRelacion']);
+    const items = normalizeArray(rel['cfdi:CfdiRelacionado'] || get(rel, 'CfdiRelacionado'));
+    return items
+      .map(item => ({ tipo, uuid: safeString(item['@_UUID']) }))
+      .filter(item => item.uuid.length > 0);
+  });
+
+  const extraSubstitutes = (cancellationInfo?.substitutesUuids || [])
+    .filter(u => !xmlRelatedUuids.some(x => x.uuid.toUpperCase() === u.toUpperCase()))
+    .map(uuid => ({ tipo: '04', uuid }));
+  const allRelatedCfdis = [...xmlRelatedUuids, ...extraSubstitutes];
+
+  const tipoNominaRaw = safeString(nomina['@_TipoNomina']);
+  const tipoNominaText = tipoNominaRaw === 'O' ? 'O - Ordinaria' : tipoNominaRaw === 'E' ? 'E - Extraordinaria' : tipoNominaRaw;
+  const serieFolio = [safeString(comprobante['@_Serie']), safeString(comprobante['@_Folio'])].filter(Boolean).join('-');
 
   const cadenaOriginal = timbre['@_Version'] 
     ? `||${safeString(timbre['@_Version'])}|${safeString(timbre['@_UUID'])}|${safeString(timbre['@_FechaTimbrado'])}|${safeString(timbre['@_RfcProvCertif'])}|${safeString(timbre['@_SelloCFD'])}|${safeString(timbre['@_NoCertificadoSAT'])}||`
     : '';
 
-  return String.raw`<!DOCTYPE html>
+  return `<!DOCTYPE html>
 <html lang="es">
   <head>
     <meta charset="UTF-8" />
-    <title>Recibo de Nómina \${safeString(comprobante['@_Serie'])}\${safeString(comprobante['@_Folio'])}</title>
+    <title>Recibo de Nómina ${safeString(comprobante['@_Serie'])}${safeString(comprobante['@_Folio'])}</title>
     <style>
       body { 
         font-family: Arial, Helvetica, sans-serif; 
@@ -392,21 +472,44 @@ export const generateTemplateNominaHtml = ({ cfdiData, qrCodeDataUrl, isCancelle
         text-transform: uppercase;
         font-size: 8px;
       }
+      .cancel-banner {
+        border: 1.5px solid #dc2626;
+        background-color: #fef2f2;
+        color: #991b1b;
+        padding: 4px 6px;
+        margin-bottom: 6px;
+        font-size: 8px;
+      }
+      .related-box {
+        border: 1px solid #000;
+        background-color: #f9fafb;
+        padding: 3px 5px;
+        margin-top: 4px;
+        font-size: 8px;
+      }
     </style>
   </head>
   <body>
     ${isCancelled ? '<div class="watermark">CANCELADO</div>' : ''}
+    ${isCancelled ? `
+      <div class="cancel-banner">
+        <strong>COMPROBANTE CANCELADO ANTE EL SAT</strong>
+        ${cancellationInfo?.cancellationDate ? ` | <strong>Fecha cancelación:</strong> ${safeString(cancellationInfo.cancellationDate)}` : ''}
+        ${cancellationInfo?.cancellationReason ? ` | <strong>Motivo:</strong> ${safeString(cancellationInfo.cancellationReason)}` : ''}
+        ${cancellationInfo?.substitutedByUuid ? `<br /><strong>Sustituido por el CFDI vigente:</strong> <span style="font-family: monospace;">${safeString(cancellationInfo.substitutedByUuid)}</span>` : ''}
+      </div>
+    ` : ''}
     
     <div class="header-container">
       <div class="header-left">
         <div class="company-title">${safeString(emisor['@_Nombre'])}</div>
-        <div class="info-row"><span class="info-label">RFC:</span> ${safeString(emisor['@_Rfc'])}</div>
+        <div class="info-row"><span class="info-label">RFC:</span> ${safeString(emisor['@_Rfc'])}${serieFolio ? ` <span class="info-label" style="margin-left: 8px;">Serie / Folio:</span> ${serieFolio}` : ''} <span class="info-label" style="margin-left: 8px;">CFDI / Nómina:</span> ${safeString(comprobante['@_Version']) || '4.0'} / ${safeString(nomina['@_Version']) || '1.2'}${tipoNominaText ? ` (${tipoNominaText})` : ''}</div>
         <div class="info-row"><span class="info-label">Registro Patronal:</span> ${safeString(emisorNomina['@_RegistroPatronal'])}</div>
         <div class="info-row"><span class="info-label">Regimen Fiscal:</span> ${safeString(emisor['@_RegimenFiscal'])} <span class="info-label ml-2">Uso CFDI:</span> ${safeString(receptor['@_UsoCFDI'])}</div>
         <div class="info-row"><span class="info-label">Lugar de Expedición:</span> ${safeString(comprobante['@_LugarExpedicion'])}</div>
         <div class="info-row"><span class="info-label">Método Pago:</span> ${safeString(comprobante['@_MetodoPago'])} <span class="info-label ml-2">Forma Pago:</span> ${safeString(comprobante['@_FormaPago'])}</div>
         <div class="info-row"><span class="info-label">F. Fiscal:</span> ${safeString(timbre['@_UUID'])}</div>
-        <div class="info-row"><span class="info-label">Fecha Certificación:</span> ${safeString(timbre['@_FechaTimbrado'])}</div>
+        <div class="info-row"><span class="info-label">Fecha Emisión:</span> ${safeString(comprobante['@_Fecha'])} <span class="info-label" style="margin-left: 8px;">Fecha Certificación:</span> ${safeString(timbre['@_FechaTimbrado'])}</div>
         <div class="info-row"><span class="info-label">Certificado CSD:</span> ${safeString(comprobante['@_NoCertificado'])}</div>
         <div class="info-row"><span class="info-label">Certificado SAT:</span> ${safeString(timbre['@_NoCertificadoSAT'])}</div>
       </div>
@@ -433,7 +536,7 @@ export const generateTemplateNominaHtml = ({ cfdiData, qrCodeDataUrl, isCancelle
       <div class="info-item"><span class="info-label">Riesgo puesto:</span> ${safeString(receptorNomina['@_RiesgoPuesto'])}</div>
       
       <div class="info-item"><span class="info-label">Periodo Pago:</span> ${safeString(nomina['@_FechaInicialPago'])} a ${safeString(nomina['@_FechaFinalPago'])}</div>
-      <div class="info-item"></div>
+      <div class="info-item"><span class="info-label">Régimen Receptor:</span> ${safeString(receptor['@_RegimenFiscalReceptor'])} <span class="info-label" style="margin-left: 6px;">C.P.:</span> ${safeString(receptor['@_DomicilioFiscalReceptor'])}</div>
       <div class="info-item"><span class="info-label">Tipo de Régimen:</span> ${safeString(receptorNomina['@_TipoRegimen'])}</div>
     </div>
 
@@ -450,6 +553,8 @@ export const generateTemplateNominaHtml = ({ cfdiData, qrCodeDataUrl, isCancelle
 
     ${renderOtrosPagos(otrosPagosArray)}
     ${renderSubsidioAlEmpleo(otrosPagosArray)}
+    ${renderJubilacionPensionRetiro(percepcionesNode)}
+    ${renderSeparacionIndemnizacion(percepcionesNode)}
     
     <div class="flex-row">
       <div class="flex-half">
@@ -459,6 +564,13 @@ export const generateTemplateNominaHtml = ({ cfdiData, qrCodeDataUrl, isCancelle
         ${renderHorasExtra(horasExtraArray)}
       </div>
     </div>
+
+    ${allRelatedCfdis.length > 0 ? `
+      <div class="related-box">
+        <strong>CFDI Relacionados:</strong>
+        ${allRelatedCfdis.map(r => `Tipo ${r.tipo || '04'} → <span style="font-family: monospace;">${r.uuid}</span>`).join(' | ')}
+      </div>
+    ` : ''}
 
     <div class="footer-container">
       <div class="stamps">

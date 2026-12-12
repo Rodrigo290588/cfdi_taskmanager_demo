@@ -161,10 +161,21 @@ export const { auth: authMiddleware, handlers: _h, signIn: _sI, signOut: _sO } =
               select: {
                 role: true,
                 organizationId: true,
+                canViewEmission: true,
+                canViewReception: true,
+                canViewPayroll: true,
+                canViewSatPortal: true,
+                canViewMassDownloads: true,
                 canManageOrg: true,
                 granularPermissions: true,
                 customRole: {
                   select: {
+                    name: true,
+                    canViewEmission: true,
+                    canViewReception: true,
+                    canViewPayroll: true,
+                    canViewSatPortal: true,
+                    canViewMassDownloads: true,
                     canManageOrg: true,
                     granularPermissions: true,
                   },
@@ -184,12 +195,33 @@ export const { auth: authMiddleware, handlers: _h, signIn: _sI, signOut: _sO } =
                 (Boolean(m.customRole?.canManageOrg) && customGranular?.orgRoles === true) ||
                 (Boolean(m.canManageOrg) && memberGranular?.orgRoles === true)
 
+              const effCanViewEmission = m.customRole ? Boolean(m.customRole.canViewEmission) : Boolean(m.canViewEmission)
+              const effCanViewReception = m.customRole ? Boolean(m.customRole.canViewReception) : Boolean(m.canViewReception)
+              const effCanViewPayroll = m.customRole ? Boolean(m.customRole.canViewPayroll) : Boolean(m.canViewPayroll)
+              const effCanViewSatPortal = m.customRole ? Boolean(m.customRole.canViewSatPortal) : Boolean(m.canViewSatPortal)
+              const effCanViewMassDownloads = m.customRole ? Boolean(m.customRole.canViewMassDownloads) : Boolean(m.canViewMassDownloads)
+              const isEmployeeRole = m.customRole?.name?.trim().toLowerCase() === "empleado"
+              const hasEmployeePortal =
+                customGranular?.employeePortalReceipts === true ||
+                memberGranular?.employeePortalReceipts === true ||
+                isEmployeeRole
+              const isEmployeeOnly =
+                hasEmployeePortal &&
+                !canManageOrg &&
+                !effCanViewEmission &&
+                !effCanViewReception &&
+                !effCanViewPayroll &&
+                !effCanViewSatPortal &&
+                !effCanViewMassDownloads
+
               return {
                 organizationId: m.organizationId,
                 role: m.role as MemberRole,
                 canManageOrg,
                 canManageUsers,
                 canManageRoles,
+                isEmployeeOnly,
+                hasEmployeePortal,
               }
             }) as JWT["memberships"]
           } catch (e) {

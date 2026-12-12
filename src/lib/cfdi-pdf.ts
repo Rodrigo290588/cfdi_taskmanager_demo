@@ -5,7 +5,7 @@ import { XMLParser, type X2jOptions } from 'fast-xml-parser'
 import QRCode from 'qrcode'
 import puppeteer from 'puppeteer-core'
 import type { Browser, BrowserContext, Page, LaunchOptions } from 'puppeteer-core'
-import { generateTemplateClassicHtml } from '@/components/pdf-templates/TemplateClassic'
+import { generateTemplateClassicHtml, type CfdiCancellationInfo } from '@/components/pdf-templates/TemplateClassic'
 import { generateTemplateNominaHtml } from '@/components/pdf-templates/TemplateNomina'
 import { createSemaphore } from '@/lib/semaphore'
 import { scanXXEAndReportSafe } from '@/lib/xml-sanitize'
@@ -268,6 +268,7 @@ export async function generateCfdiPdfFromXml(params: {
   xmlRaw: string
   invoiceIdForFallback: string
   isCancelled?: boolean
+  cancellationInfo?: CfdiCancellationInfo
   preSanitizeHook?: (parsed: unknown) => unknown
   templateType?: 'classic' | 'nomina'
 }) {
@@ -317,12 +318,33 @@ export async function generateCfdiPdfFromXml(params: {
     qrCodeDataUrl = await QRCode.toDataURL(qrString, { errorCorrectionLevel: 'M', margin: 1 })
   } catch { console.warn('INV-WARN: QR code generation failed (no PII logged). Continuing PDF without QR.') }
 
+  const safeCancellationInfo: CfdiCancellationInfo | undefined = params.cancellationInfo
+    ? {
+        satStatus: params.cancellationInfo.satStatus
+          ? escapeHtmlForCfdiTemplate(params.cancellationInfo.satStatus)
+          : undefined,
+        cancellationDate: params.cancellationInfo.cancellationDate
+          ? escapeHtmlForCfdiTemplate(params.cancellationInfo.cancellationDate)
+          : null,
+        cancellationReason: params.cancellationInfo.cancellationReason
+          ? escapeHtmlForCfdiTemplate(params.cancellationInfo.cancellationReason)
+          : null,
+        substitutedByUuid: params.cancellationInfo.substitutedByUuid
+          ? escapeHtmlForCfdiTemplate(params.cancellationInfo.substitutedByUuid)
+          : null,
+        substitutesUuids: Array.isArray(params.cancellationInfo.substitutesUuids)
+          ? params.cancellationInfo.substitutesUuids.map(u => escapeHtmlForCfdiTemplate(u)).filter(Boolean)
+          : undefined
+      }
+    : undefined
+
   type CfdiParsed = Record<string, unknown>
   const templateProps = {
     cfdiData: postPreprocessed as unknown as CfdiParsed,
     qrCodeDataUrl,
     brandConfig: { primaryColor: '#0f172a' },
-    isCancelled: Boolean(params.isCancelled)
+    isCancelled: Boolean(params.isCancelled),
+    cancellationInfo: safeCancellationInfo
   }
 
   const fullHtml = params.templateType === 'nomina'

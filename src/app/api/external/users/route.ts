@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { withMachineScope } from '@/lib/m2m-route'
 import { provisionExternalUsers } from '@/lib/external-user-provisioning'
+import { ensureEmployeeRoleForOrganization } from '@/lib/employee-role'
 import { rateLimit } from '@/lib/rate-limit'
 import { getM2MRateLimitConfig, getM2MRateLimitHeaders } from '@/lib/m2m-rate-limit'
 import { safeErrSummary } from '@/lib/security'
@@ -51,19 +52,21 @@ export const POST = withMachineScope(EXTERNAL_USERS_CREATE_SCOPE, async (request
       )
     }
 
+    await ensureEmployeeRoleForOrganization(authContext.organizationId)
+
     const customRoles = await prisma.customRole.findMany({
       where: { organizationId: authContext.organizationId },
       select: { name: true }
     })
 
-    const validRoles = new Set([
-      'ADMIN',
-      'AUDITOR',
-      'VIEWER',
-      'administrador',
+    const validRolesLower = new Set([
+      'admin',
       'auditor',
+      'viewer',
+      'administrador',
       'visualizador',
-      ...customRoles.map(role => role.name)
+      'empleado',
+      ...customRoles.map(role => role.name.trim().toLowerCase())
     ])
 
     const body = await request.json()
@@ -82,7 +85,7 @@ export const POST = withMachineScope(EXTERNAL_USERS_CREATE_SCOPE, async (request
     }
 
     for (const u of users) {
-      if (!validRoles.has(u.rol_empresa.trim())) {
+      if (!validRolesLower.has(u.rol_empresa.trim().toLowerCase())) {
         return NextResponse.json(
           { error: `Rol de empresa inválido: ${u.rol_empresa.trim()}` },
           { status: 400 }

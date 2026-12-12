@@ -17,6 +17,8 @@ declare module "next-auth" {
         canManageOrg?: boolean
         canManageUsers?: boolean
         canManageRoles?: boolean
+        isEmployeeOnly?: boolean
+        hasEmployeePortal?: boolean
       }>
     } & DefaultSession["user"]
   }
@@ -28,6 +30,11 @@ declare module "next-auth" {
     memberships?: Array<{
       organizationId: string
       role: MemberRole
+      canManageOrg?: boolean
+      canManageUsers?: boolean
+      canManageRoles?: boolean
+      isEmployeeOnly?: boolean
+      hasEmployeePortal?: boolean
     }>
   }
 }
@@ -41,6 +48,11 @@ declare module "next-auth/jwt" {
     memberships?: Array<{
       organizationId: string
       role: MemberRole
+      canManageOrg?: boolean
+      canManageUsers?: boolean
+      canManageRoles?: boolean
+      isEmployeeOnly?: boolean
+      hasEmployeePortal?: boolean
     }>
   }
 }

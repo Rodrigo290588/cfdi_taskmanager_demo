@@ -12,6 +12,8 @@ export interface User {
     canManageOrg?: boolean
     canManageUsers?: boolean
     canManageRoles?: boolean
+    isEmployeeOnly?: boolean
+    hasEmployeePortal?: boolean
   }>
 }
 
@@ -91,6 +93,9 @@ export enum Permission {
   TENANT_DIRECTORY_VIEW = 'tenant:directory:view',
   // INV-009 FIXED: Nómina salarial viewer tier separation (LFPDPPP Art. 123)
   NOMINA_VIEW_SALARIES = 'nomina:view-salaries',
+  // Employee Portal + Payroll Delivery Audit (Portal de Recibos de Nómina para Empleados)
+  EMPLOYEE_PORTAL_VIEW = 'employee:portal:view',
+  PAYROLL_DELIVERY_AUDIT_VIEW = 'payroll:delivery_audit:view',
   // AI Chat permission
   AI_CHAT_ACCESS = 'ai_chat:access',
 }
@@ -150,6 +155,8 @@ export const SYSTEM_ROLE_PERMISSIONS: Record<SystemRole, Permission[]> = {
     Permission.TENANT_API_KEY_MANAGE,
     Permission.TENANT_DIRECTORY_VIEW,
     Permission.NOMINA_VIEW_SALARIES,
+    Permission.EMPLOYEE_PORTAL_VIEW,
+    Permission.PAYROLL_DELIVERY_AUDIT_VIEW,
     Permission.AI_CHAT_ACCESS,
   ],
   [SystemRole.ADMIN]: [
@@ -200,6 +207,7 @@ export const SYSTEM_ROLE_PERMISSIONS: Record<SystemRole, Permission[]> = {
     Permission.TENANT_API_KEY_MANAGE,
     Permission.TENANT_DIRECTORY_VIEW,
     Permission.NOMINA_VIEW_SALARIES,
+    Permission.PAYROLL_DELIVERY_AUDIT_VIEW,
     Permission.AI_CHAT_ACCESS,
   ],
   [SystemRole.COMPANY_ADMIN]: [
@@ -234,6 +242,7 @@ export const SYSTEM_ROLE_PERMISSIONS: Record<SystemRole, Permission[]> = {
     Permission.TENANT_API_KEY_MANAGE,
     Permission.TENANT_DIRECTORY_VIEW,
     Permission.NOMINA_VIEW_SALARIES,
+    Permission.PAYROLL_DELIVERY_AUDIT_VIEW,
     Permission.AI_CHAT_ACCESS,
   ],
   [SystemRole.USER]: [
@@ -309,6 +318,7 @@ export const ORGANIZATION_ROLE_PERMISSIONS: Record<MemberRole, Permission[]> = {
     Permission.TENANT_API_KEY_MANAGE,
     Permission.TENANT_DIRECTORY_VIEW,
     Permission.NOMINA_VIEW_SALARIES,
+    Permission.PAYROLL_DELIVERY_AUDIT_VIEW,
     Permission.AI_CHAT_ACCESS,
   ],
   [MemberRole.AUDITOR]: [
@@ -326,6 +336,7 @@ export const ORGANIZATION_ROLE_PERMISSIONS: Record<MemberRole, Permission[]> = {
     Permission.DASHBOARD_FISCAL_VIEW,
     Permission.VIEW_AUDIT_LOGS,
     Permission.RECEP_FISCAL_AUDIT_PII,
+    Permission.PAYROLL_DELIVERY_AUDIT_VIEW,
     Permission.TENANT_VIEW,
   ],
   [MemberRole.VIEWER]: [
@@ -388,6 +399,13 @@ export function hasPermission(
       if (
         permission === Permission.ADMIN_DASHBOARD &&
         (membership.canManageOrg === true || membership.canManageUsers === true || membership.canManageRoles === true)
+      ) {
+        return true
+      }
+
+      if (
+        permission === Permission.EMPLOYEE_PORTAL_VIEW &&
+        membership.hasEmployeePortal === true
       ) {
         return true
       }

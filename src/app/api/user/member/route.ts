@@ -133,6 +133,9 @@ export async function GET(request: NextRequest) {
         canViewMassDownloads,
         canManageOrg,
         granularPermissions: granularPerms,
+        employeeRfc: member.employeeRfc || null,
+        employeeName: member.employeeName || null,
+        customRoleName: member.customRole?.name || null,
       },
     })
     return applyUserSecurityHeaders(r)

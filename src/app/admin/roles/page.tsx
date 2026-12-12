@@ -43,6 +43,8 @@ const DEFAULT_GRANULAR_PERMISSIONS = {
   receptionWorkpaper: true,
   payrollDashboard: true,
   payrollReceipts: true,
+  payrollDeliveryAudit: true,
+  employeePortalReceipts: false,
   satConnection: true,
   satCfdiStatus: true,
   massKeys: true,
@@ -484,6 +486,10 @@ function RolesManagementPage() {
                       <Label className="text-sm text-muted-foreground font-normal">Consulta de recibos de empleados</Label>
                       <Switch size="sm" checked={formData.granularPermissions.payrollReceipts} onCheckedChange={() => toggleGranularPermission('payrollReceipts')} disabled={!formData.permissions.canViewPayroll} />
                     </div>
+                    <div className="flex items-center justify-between">
+                      <Label className="text-sm text-muted-foreground font-normal">Bitácora de Entrega de Recibos</Label>
+                      <Switch size="sm" checked={formData.granularPermissions.payrollDeliveryAudit} onCheckedChange={() => toggleGranularPermission('payrollDeliveryAudit')} disabled={!formData.permissions.canViewPayroll} />
+                    </div>
                   </div>
                 </div>
                 
@@ -593,6 +599,31 @@ function RolesManagementPage() {
                           <Switch size="sm" checked={formData.granularPermissions.providerBusinessRuleObjetoImpVsIva} onCheckedChange={() => toggleGranularPermission('providerBusinessRuleObjetoImpVsIva')} disabled={!formData.granularPermissions.providerBusinessRules || !formData.granularPermissions.providerDashboard} />
                         </div>
                       </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Portal de Empleados */}
+                <div className="flex flex-col p-4 border rounded-lg bg-card hover:bg-accent/5 transition-colors">
+                  <div className="flex items-start justify-between mb-4 pb-3 border-b">
+                    <div className="space-y-1 pr-4">
+                      <Label className="text-base font-semibold">Portal de Empleados</Label>
+                      <p className="text-xs text-muted-foreground">Acceso al portal de recibos de nómina bajo Nómina → Mis Recibos de Nómina</p>
+                    </div>
+                    <Switch
+                      checked={formData.granularPermissions.employeePortalReceipts}
+                      onCheckedChange={() => toggleGranularPermission('employeePortalReceipts')}
+                      className="mt-1"
+                    />
+                  </div>
+                  <div className="space-y-3 pl-2">
+                    <div className="flex items-center justify-between">
+                      <Label className="text-sm text-muted-foreground font-normal">Consultar Mis Recibos de Nómina</Label>
+                      <Switch
+                        size="sm"
+                        checked={formData.granularPermissions.employeePortalReceipts}
+                        onCheckedChange={() => toggleGranularPermission('employeePortalReceipts')}
+                      />
                     </div>
                   </div>
                 </div>

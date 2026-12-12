@@ -103,12 +103,12 @@ function BulkUsersPage() {
             Estructura del Archivo
           </CardTitle>
           <CardDescription>
-            El archivo debe ser texto plano separado por el símbolo <strong>|</strong> (pipe). Puedes omitir los últimos dos campos si el usuario no es Proveedor.
+            El archivo debe ser texto plano separado por el símbolo <strong>|</strong> (pipe). Puedes omitir los últimos dos campos si el usuario no es Proveedor ni Empleado.
           </CardDescription>
         </CardHeader>
         <CardContent className="pt-6 space-y-4">
           <div className="bg-muted/50 p-4 rounded-md font-mono text-sm overflow-x-auto whitespace-nowrap">
-            Correo | Nombre | Rol | Empresas (RFCs separados por coma) | RFC Proveedor | Nombre Proveedor
+            Correo | Nombre | Rol | Empresas (RFCs separados por coma) | RFC Proveedor / Empleado | Nombre Proveedor / Empleado
           </div>
           <div className="space-y-2 text-sm">
             <p><strong>Ejemplo (Usuario Normal):</strong></p>
@@ -119,6 +119,13 @@ function BulkUsersPage() {
             <div className="bg-muted/50 p-2 rounded-md font-mono text-xs overflow-x-auto whitespace-nowrap">
               prov@ejemplo.com | Pedro | Proveedor | ODE8604257UA, ABC123456T1 | XAXX010101000 | Mi Empresa SA de CV
             </div>
+            <p className="mt-4"><strong>Ejemplo (Empleado - Correo corporativo obligatorio, RFC en columna 5 y Nombre en columna 6):</strong></p>
+            <div className="bg-muted/50 p-2 rounded-md font-mono text-xs overflow-x-auto whitespace-nowrap">
+              empleado@tuempresa.com | Carlos Ruiz | Empleado | | RUCJ880512HT4 | Carlos Ruiz López
+            </div>
+            <p className="text-xs text-muted-foreground pt-1">
+              Los empleados requieren correo corporativo (no se aceptan dominios comerciales como gmail o hotmail) y recibirán automáticamente su correo de invitación para generar su contraseña.
+            </p>
           </div>
         </CardContent>
       </Card>

@@ -59,6 +59,14 @@ interface CfdiParsed {
   'Comprobante'?: CfdiComprobante;
 }
 
+export interface CfdiCancellationInfo {
+  satStatus?: string;
+  cancellationDate?: string | null;
+  cancellationReason?: string | null;
+  substitutedByUuid?: string | null;
+  substitutesUuids?: string[];
+}
+
 export interface InvoiceTemplateProps {
   cfdiData: CfdiParsed;
   qrCodeDataUrl: string;
@@ -67,6 +75,7 @@ export interface InvoiceTemplateProps {
     primaryColor?: string;
   };
   isCancelled?: boolean;
+  cancellationInfo?: CfdiCancellationInfo;
 }
 
 export const generateTemplateClassicHtml = ({ cfdiData, qrCodeDataUrl, brandConfig, isCancelled }: InvoiceTemplateProps): string => {

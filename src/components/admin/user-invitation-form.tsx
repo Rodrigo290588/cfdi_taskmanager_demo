@@ -27,6 +27,11 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import {
+  isEmployeeRoleName,
+  validateCorporateEmployeeEmail,
+  validateEmployeeRfc
+} from '@/lib/employee-validation'
 
 interface UserInvitationFormProps {
   onSuccess?: () => void
@@ -65,18 +70,21 @@ export function UserInvitationForm({
     companyIds: string[]
     providerRfc?: string
     providerName?: string
+    employeeRfc?: string
   }>({
     email: '',
     name: '',
     roleId: 'VIEWER',
     companyIds: [],
     providerRfc: '',
-    providerName: ''
+    providerName: '',
+    employeeRfc: ''
   })
 
-  // Detect if selected role is provider
+  // Detect if selected role is provider or employee
   const selectedRoleName = roles.find(r => r.id === formData.roleId)?.name?.toLowerCase() || ''
   const isProvider = selectedRoleName.includes('proveedor')
+  const isEmployee = isEmployeeRoleName(selectedRoleName)
 
   async function fetchRoles() {
     try {
@@ -146,6 +154,20 @@ export function UserInvitationForm({
         return
       }
     }
+
+    if (isEmployee) {
+      const emailCheck = validateCorporateEmployeeEmail(formData.email)
+      if (!emailCheck.ok) {
+        showError('Validación', emailCheck.error)
+        return
+      }
+
+      const rfcCheck = validateEmployeeRfc(formData.employeeRfc || '')
+      if (!rfcCheck.ok) {
+        showError('Validación', rfcCheck.error)
+        return
+      }
+    }
     
     try {
       setLoading(true)
@@ -162,6 +184,12 @@ export function UserInvitationForm({
             ? {
                 providerRfc: formData.providerRfc?.trim(),
                 providerName: formData.providerName?.trim()
+              }
+            : {}),
+          ...(isEmployee
+            ? {
+                employeeRfc: formData.employeeRfc?.trim().toUpperCase(),
+                employeeName: formData.name.trim()
               }
             : {}),
           ...(orgId ? { orgId } : {})
@@ -201,9 +229,28 @@ export function UserInvitationForm({
             : 'Comparte el código de activación por un canal interno autorizado.'
         )
 
-        setFormData({ email: '', name: '', roleId: 'VIEWER', companyIds: [], providerRfc: '', providerName: '' })
+        setFormData({ email: '', name: '', roleId: 'VIEWER', companyIds: [], providerRfc: '', providerName: '', employeeRfc: '' })
         if (onSuccess) onSuccess()
         return
+      }
+
+      const invitePayload = {
+        email: formData.email.trim(),
+        name: formData.name.trim(),
+        roleId: formData.roleId,
+        companyIds: formData.companyIds,
+        ...(isProvider
+          ? {
+              providerRfc: formData.providerRfc?.trim(),
+              providerName: formData.providerName?.trim()
+            }
+          : {}),
+        ...(isEmployee
+          ? {
+              employeeRfc: formData.employeeRfc?.trim().toUpperCase(),
+              employeeName: formData.name.trim()
+            }
+          : {})
       }
 
       const response = await fetch('/api/admin/users/invite', {
@@ -211,7 +258,7 @@ export function UserInvitationForm({
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(formData)
+        body: JSON.stringify(invitePayload)
       })
 
       const data = await parseJsonResponse<{
@@ -237,7 +284,7 @@ export function UserInvitationForm({
       }
 
       // Reset form
-      setFormData({ email: '', name: '', roleId: 'VIEWER', companyIds: [], providerRfc: '', providerName: '' })
+      setFormData({ email: '', name: '', roleId: 'VIEWER', companyIds: [], providerRfc: '', providerName: '', employeeRfc: '' })
       
       // Notify parent to refresh list
       if (onSuccess) onSuccess()
@@ -372,6 +419,27 @@ export function UserInvitationForm({
                   required={isProvider}
                 />
               </div>
+            </div>
+          )}
+
+          {isEmployee && (
+            <div className="space-y-3 rounded-lg border bg-muted/20 p-3">
+              <div className="space-y-2">
+                <Label htmlFor="employeeRfc">RFC del Empleado (13 caracteres) <span className="text-red-500">*</span></Label>
+                <Input
+                  id="employeeRfc"
+                  type="text"
+                  placeholder="LOPM900101AB1"
+                  value={formData.employeeRfc}
+                  onChange={(e) => setFormData({ ...formData, employeeRfc: e.target.value.toUpperCase() })}
+                  maxLength={13}
+                  required={isEmployee}
+                  className="font-mono uppercase"
+                />
+              </div>
+              <p className="text-xs text-muted-foreground">
+                El correo debe ser corporativo (no se permiten dominios comerciales como gmail, hotmail, outlook o yahoo). El empleado solo podrá consultar sus recibos de nómina vinculados a este RFC en cualquier empresa de la organización.
+              </p>
             </div>
           )}
 

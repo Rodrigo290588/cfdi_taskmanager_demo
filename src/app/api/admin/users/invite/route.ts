@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from 'next/server'
 import { auth } from '@/lib/auth'
 import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
-import { inviteUserToOrganization } from '@/lib/user-invitation-service'
+import {
+  inviteUserToOrganization,
+  UserInvitationValidationError
+} from '@/lib/user-invitation-service'
 import { canMemberManageUsers, canMemberUseManualActivation } from '@/lib/admin-roles'
 import { MANUAL_ACTIVATION_CODE_MAX_ATTEMPTS } from '@/lib/manual-activation-code'
 
@@ -12,7 +15,9 @@ const inviteUserSchema = z.object({
   roleId: z.string(), // ID del rol (puede ser del sistema o personalizado)
   companyIds: z.array(z.string()).optional().default([]),
   providerRfc: z.string().optional(),
-  providerName: z.string().optional()
+  providerName: z.string().optional(),
+  employeeRfc: z.string().trim().optional(),
+  employeeName: z.string().trim().optional()
 })
 
 export async function POST(request: NextRequest) {
@@ -28,7 +33,16 @@ export async function POST(request: NextRequest) {
 
     const body = await request.json()
     const validatedData = inviteUserSchema.parse(body)
-    const { email, name, roleId, companyIds, providerRfc, providerName } = validatedData
+    const {
+      email,
+      name,
+      roleId,
+      companyIds,
+      providerRfc,
+      providerName,
+      employeeRfc,
+      employeeName
+    } = validatedData
 
     // Get user's organization
     const membership = await prisma.member.findFirst({
@@ -83,7 +97,9 @@ export async function POST(request: NextRequest) {
       roleId,
       companyIds,
       providerRfc,
-      providerName
+      providerName,
+      employeeRfc,
+      employeeName
     })
 
     // [SAST-FIX #6] NO exponer invitationToken en la respuesta JSON.
@@ -98,7 +114,14 @@ export async function POST(request: NextRequest) {
 
   } catch (error) {
     console.error('Invite user error:', error)
-    
+
+    if (error instanceof UserInvitationValidationError) {
+      return NextResponse.json(
+        { error: error.message },
+        { status: error.statusCode }
+      )
+    }
+
     if (error instanceof z.ZodError) {
       return NextResponse.json(
         { 

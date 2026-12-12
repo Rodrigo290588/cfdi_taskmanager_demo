@@ -11,6 +11,7 @@ import {
   buildSystemRoleDefaults,
   canMemberManageUsers
 } from '@/lib/admin-roles'
+import { ensureEmployeeRoleForOrganization } from '@/lib/employee-role'
 
 export async function GET() {
   try {
@@ -50,6 +51,8 @@ export async function GET() {
     if (!member || (member.role !== "ADMIN" && !isOwner && !isSuperAdmin && !canManageUsers)) {
       return NextResponse.json({ error: "Acceso denegado" }, { status: 403 })
     }
+
+    await ensureEmployeeRoleForOrganization(member.organizationId)
 
     const customRoles = await prisma.customRole.findMany({
       where: { organizationId: member.organizationId },

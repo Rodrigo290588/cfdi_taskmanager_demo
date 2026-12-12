@@ -8,6 +8,26 @@ import {
   getManualActivationExpiresAt,
   hashManualActivationCode
 } from '@/lib/manual-activation-code'
+import {
+  isEmployeeRoleName,
+  validateCorporateEmployeeEmail,
+  validateEmployeeName,
+  validateEmployeeRfc
+} from '@/lib/employee-validation'
+import {
+  EMPLOYEE_DEFAULT_GRANULAR_PERMISSIONS,
+  EMPLOYEE_MEMBER_FLAGS,
+  ensureEmployeeRoleForOrganization
+} from '@/lib/employee-role'
+
+export class UserInvitationValidationError extends Error {
+  readonly statusCode: number
+  constructor(message: string, statusCode = 400) {
+    super(message)
+    this.name = 'UserInvitationValidationError'
+    this.statusCode = statusCode
+  }
+}
 
 export interface InviteUserServiceInput {
   organizationId: string
@@ -18,6 +38,8 @@ export interface InviteUserServiceInput {
   companyIds?: string[]
   providerRfc?: string
   providerName?: string
+  employeeRfc?: string
+  employeeName?: string
 }
 
 export interface InviteUserServiceResult {
@@ -27,6 +49,7 @@ export interface InviteUserServiceResult {
   memberId: string
   userId: string
   isProvider: boolean
+  isEmployee: boolean
 }
 
 export async function inviteUserToOrganization({
@@ -37,7 +60,9 @@ export async function inviteUserToOrganization({
   roleId,
   companyIds = [],
   providerRfc,
-  providerName
+  providerName,
+  employeeRfc,
+  employeeName
 }: InviteUserServiceInput): Promise<InviteUserServiceResult> {
   const organization = await prisma.organization.findUnique({
     where: { id: organizationId },
@@ -49,20 +74,45 @@ export async function inviteUserToOrganization({
   })
 
   if (!organization) {
-    throw new Error('Organización no encontrada')
+    throw new UserInvitationValidationError('Organización no encontrada', 404)
   }
 
+  const normalizedEmail = email.trim().toLowerCase()
   const isSystemRole = ['ADMIN', 'AUDITOR', 'VIEWER'].includes(roleId)
-  const systemRole = isSystemRole ? roleId as 'ADMIN' | 'AUDITOR' | 'VIEWER' : 'VIEWER'
-  const customRoleId = isSystemRole ? null : roleId
+  let systemRole: 'ADMIN' | 'AUDITOR' | 'VIEWER' = isSystemRole ? roleId as 'ADMIN' | 'AUDITOR' | 'VIEWER' : 'VIEWER'
+  let customRoleId = isSystemRole ? null : roleId
 
   const customRoleObj = customRoleId
     ? await prisma.customRole.findUnique({ where: { id: customRoleId } })
     : null
   const isProvider = customRoleObj ? customRoleObj.name.toLowerCase().includes('proveedor') : false
+  const isEmployee = isEmployeeRoleName(customRoleObj?.name) || isEmployeeRoleName(roleId)
+
+  let normalizedEmployeeRfc: string | null = null
+  let normalizedEmployeeName: string | null = null
+
+  if (isEmployee) {
+    const emailCheck = validateCorporateEmployeeEmail(normalizedEmail)
+    if (!emailCheck.ok) {
+      throw new UserInvitationValidationError(emailCheck.error, 400)
+    }
+    const rfcCheck = validateEmployeeRfc(employeeRfc || '')
+    if (!rfcCheck.ok) {
+      throw new UserInvitationValidationError(rfcCheck.error, 400)
+    }
+    const nameCheck = validateEmployeeName(employeeName || name)
+    if (!nameCheck.ok) {
+      throw new UserInvitationValidationError(nameCheck.error, 400)
+    }
+    const employeeRole = await ensureEmployeeRoleForOrganization(organizationId)
+    systemRole = 'VIEWER'
+    customRoleId = employeeRole.id
+    normalizedEmployeeRfc = rfcCheck.normalizedRfc
+    normalizedEmployeeName = nameCheck.normalizedName
+  }
 
   const existingUser = await prisma.user.findUnique({
-    where: { email }
+    where: { email: normalizedEmail }
   })
 
   if (existingUser) {
@@ -74,7 +124,7 @@ export async function inviteUserToOrganization({
     })
 
     if (existingMembership) {
-      throw new Error('El usuario ya es miembro de esta organización')
+      throw new UserInvitationValidationError('El usuario ya es miembro de esta organización', 409)
     }
   }
 
@@ -88,8 +138,8 @@ export async function inviteUserToOrganization({
     if (!targetUserId) {
       const newUser = await tx.user.create({
         data: {
-          email,
-          name,
+          email: normalizedEmail,
+          name: name.trim(),
           systemRole: 'USER',
           onboardingStep: 'ORGANIZATION_INVITATION',
           onboardingData: {
@@ -113,6 +163,14 @@ export async function inviteUserToOrganization({
         invitationExpiresAt: expiresAt,
         providerRfc: providerRfc || null,
         providerName: providerName || null,
+        employeeRfc: normalizedEmployeeRfc,
+        employeeName: normalizedEmployeeName,
+        ...(isEmployee
+          ? {
+              ...EMPLOYEE_MEMBER_FLAGS,
+              granularPermissions: { ...EMPLOYEE_DEFAULT_GRANULAR_PERMISSIONS }
+            }
+          : {})
       }
     })
 
@@ -136,8 +194,8 @@ export async function inviteUserToOrganization({
   })
 
   await sendInvitationEmail({
-    to: email,
-    name: existingUser?.name || name,
+    to: normalizedEmail,
+    name: existingUser?.name || name.trim(),
     invitationToken: plainToken,
     organizationName: organization.name,
     organizationId: organization.id,
@@ -150,7 +208,8 @@ export async function inviteUserToOrganization({
     invitationToken: plainToken,
     memberId,
     userId,
-    isProvider
+    isProvider,
+    isEmployee
   }
 }
 
@@ -172,6 +231,8 @@ export interface ManualActivationUserInput {
   companyIds?: string[]
   providerRfc?: string
   providerName?: string
+  employeeRfc?: string
+  employeeName?: string
   ttlMinutes?: number
 }
 
@@ -183,6 +244,7 @@ export interface ManualActivationUserResult {
   memberId: string
   userId: string
   isProvider: boolean
+  isEmployee: boolean
 }
 
 export interface RegenerateManualActivationInput {
@@ -218,6 +280,8 @@ export async function provisionUserWithManualCode({
   companyIds = [],
   providerRfc,
   providerName,
+  employeeRfc,
+  employeeName,
   ttlMinutes
 }: ManualActivationUserInput): Promise<ManualActivationUserResult> {
   const organization = await prisma.organization.findUnique({
@@ -230,22 +294,51 @@ export async function provisionUserWithManualCode({
   }
 
   let resolvedRole: { systemRole: 'ADMIN' | 'AUDITOR' | 'VIEWER'; customRoleId: string | null }
-  try {
-    resolvedRole = await resolveRoleForOrg(roleId, organizationId)
-  } catch (err) {
-    if (err instanceof AdminRoleValidationError) {
-      throw new ManualActivationError(err.message, 400)
+  if (isEmployeeRoleName(roleId)) {
+    const employeeRole = await ensureEmployeeRoleForOrganization(organizationId)
+    resolvedRole = { systemRole: 'VIEWER', customRoleId: employeeRole.id }
+  } else {
+    try {
+      resolvedRole = await resolveRoleForOrg(roleId, organizationId)
+    } catch (err) {
+      if (err instanceof AdminRoleValidationError) {
+        throw new ManualActivationError(err.message, 400)
+      }
+      throw err
     }
-    throw err
   }
 
-  const { systemRole, customRoleId } = resolvedRole
+  let { systemRole, customRoleId } = resolvedRole
   const customRoleObj = customRoleId
     ? await prisma.customRole.findUnique({ where: { id: customRoleId }, select: { name: true } })
     : null
   const isProvider = customRoleObj ? customRoleObj.name.toLowerCase().includes('proveedor') : false
+  const isEmployee = isEmployeeRoleName(customRoleObj?.name) || isEmployeeRoleName(roleId)
 
   const normalizedEmail = email.trim().toLowerCase()
+  let normalizedEmployeeRfc: string | null = null
+  let normalizedEmployeeName: string | null = null
+
+  if (isEmployee) {
+    const emailCheck = validateCorporateEmployeeEmail(normalizedEmail)
+    if (!emailCheck.ok) {
+      throw new ManualActivationError(emailCheck.error, 400)
+    }
+    const rfcCheck = validateEmployeeRfc(employeeRfc || '')
+    if (!rfcCheck.ok) {
+      throw new ManualActivationError(rfcCheck.error, 400)
+    }
+    const nameCheck = validateEmployeeName(employeeName || name)
+    if (!nameCheck.ok) {
+      throw new ManualActivationError(nameCheck.error, 400)
+    }
+    const employeeRole = await ensureEmployeeRoleForOrganization(organizationId)
+    systemRole = 'VIEWER'
+    customRoleId = employeeRole.id
+    normalizedEmployeeRfc = rfcCheck.normalizedRfc
+    normalizedEmployeeName = nameCheck.normalizedName
+  }
+
   const existingUser = await prisma.user.findUnique({
     where: { email: normalizedEmail },
     select: { id: true }
@@ -304,7 +397,15 @@ export async function provisionUserWithManualCode({
         activationCodeExpiresAt: expiresAt,
         activationCodeAttempts: 0,
         providerRfc: providerRfc || null,
-        providerName: providerName || null
+        providerName: providerName || null,
+        employeeRfc: normalizedEmployeeRfc,
+        employeeName: normalizedEmployeeName,
+        ...(isEmployee
+          ? {
+              ...EMPLOYEE_MEMBER_FLAGS,
+              granularPermissions: { ...EMPLOYEE_DEFAULT_GRANULAR_PERMISSIONS }
+            }
+          : {})
       }
     })
 
@@ -345,7 +446,8 @@ export async function provisionUserWithManualCode({
     expiresAt,
     memberId,
     userId,
-    isProvider
+    isProvider,
+    isEmployee
   }
 }
 
